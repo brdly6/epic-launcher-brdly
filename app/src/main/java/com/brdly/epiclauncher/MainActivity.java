@@ -77,6 +77,7 @@ public final class MainActivity extends Activity {
 
     private String currentFeedPkg = "";
     private boolean longPressHandled = false;
+    private long lastBackPressMs = 0L;
     private final Random rng = new Random();
     private EditText activeSearchInput;
 
@@ -493,21 +494,10 @@ public final class MainActivity extends Activity {
 
     private void triggerScreensaver() {
         Intent[] tries = new Intent[]{
-                // 1. Dispara el salvapantallas directo (accion de voz nativa de Android TV Settings)
-                new Intent().setComponent(new ComponentName(
-                        "com.android.tv.settings",
-                        "com.android.tv.settings.device.display.daydream.DaydreamVoiceAction"
-                )),
-                // 2. Abre Modo Ambiente directo (accion exportada confirmada en tu Epic)
                 new Intent("com.google.android.tv.settings.ambient"),
                 new Intent().setComponent(new ComponentName(
                         "com.android.tv.settings",
-                        "com.google.android.tv.settings.AmbientActivity"
-                )),
-                // 3. Ajustes de fotos / Modo Ambiente de dreamx
-                new Intent().setComponent(new ComponentName(
-                        "com.google.android.apps.tv.dreamx",
-                        "com.google.android.apps.tv.dreamx.settingsv2.TwoPanelActivity"
+                        "com.android.tv.settings.AmbientActivity"
                 )),
                 new Intent(Settings.ACTION_DREAM_SETTINGS)
         };
@@ -574,8 +564,19 @@ public final class MainActivity extends Activity {
         int code = event.getKeyCode();
 
         if (code == KeyEvent.KEYCODE_BACK) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && !rolodex.hasFocus()) {
-                rolodex.requestFocus();
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (!rolodex.hasFocus()) {
+                    rolodex.requestFocus();
+                    lastBackPressMs = 0L;
+                } else {
+                    long now = System.currentTimeMillis();
+                    if (now - lastBackPressMs <= 700L) {
+                        lastBackPressMs = 0L;
+                        triggerScreensaver();
+                    } else {
+                        lastBackPressMs = now;
+                    }
+                }
             }
             return true;
         }

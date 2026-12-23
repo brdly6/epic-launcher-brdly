@@ -41,7 +41,6 @@ public final class VolumeRingView extends View {
         super(ctx, attrs);
         density = ctx.getResources().getDisplayMetrics().density;
 
-        // 100% opaco negro puro para tapar por completo la barra azul nativa
         maskPaint.setStyle(Paint.Style.FILL);
         maskPaint.setColor(0xFF000000);
 
@@ -75,15 +74,25 @@ public final class VolumeRingView extends View {
     }
 
     public void setVolume(int pct, boolean isMuted) {
+        setVolume(pct, isMuted, true);
+    }
+
+    public void setVolume(int pct, boolean isMuted, boolean animate) {
         pct = Math.max(0, Math.min(100, pct));
         this.muted = isMuted || pct == 0;
         int targetColor = colorFor(pct, this.muted);
 
+        if (anim != null) anim.cancel();
+        if (!animate) {
+            displayPct = pct;
+            displayColor = targetColor;
+            invalidate();
+            return;
+        }
         float startPct = displayPct;
         int startCol = displayColor;
-        if (anim != null) anim.cancel();
         anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(110);
+        anim.setDuration(95);
         anim.setInterpolator(new DecelerateInterpolator());
         final int finalPct = pct;
         anim.addUpdateListener(a -> {
@@ -109,7 +118,6 @@ public final class VolumeRingView extends View {
         float cx = w * 0.48f;
         float cy = h * 0.50f;
 
-        // Mascara negra pegada al borde derecho (esquinas izquierdas redondeadas)
         float rad = 32f * density;
         maskPath.reset();
         maskRect.set(0f, 0f, w, h);

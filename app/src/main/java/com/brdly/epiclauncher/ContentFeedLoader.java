@@ -247,11 +247,7 @@ public final class ContentFeedLoader {
     private FeedResult fetchYouTube(JSONArray channels) {
         if (channels == null || channels.length() == 0) return null;
         List<YtEntry> entries = new ArrayList<>();
-        Pattern entryPat = Pattern.compile("<entry>(.*?)</entry>", Pattern.DOTALL);
-        Pattern vidPat = Pattern.compile("<yt:videoId>(.*?)</yt:videoId>");
-        Pattern titlePat = Pattern.compile("<title>(.*?)</title>");
-        Pattern pubPat = Pattern.compile("<published>(.*?)</published>");
-        Pattern authorPat = Pattern.compile("<author>\\s*<name>(.*?)</name>", Pattern.DOTALL);
+        Set<String> seenVids = new HashSet<>();
 
         for (int i = 0; i < channels.length(); i++) {
             String raw = channels.optString(i, "").trim();
@@ -259,36 +255,16 @@ public final class ContentFeedLoader {
             String cid = resolveYouTubeChannelId(raw);
             if (cid == null || cid.isEmpty()) continue;
 
-            // UULF = playlist oficial de YouTube de SOLO videos largos (sin Shorts)
-            String xml = null;
+            int taken = 0;
+            // 1. Playlist UULF: solo videos largos de YouTube (excluye Shorts de raiz)
             if (cid.startsWith("UC") && cid.length() > 4) {
-                xml = httpGet("https://www.youtube.com/feeds/videos.xml?playlist_id=UULF" + cid.substring(2), null);
+                String xmlLong = httpGet("https://www.youtube.com/feeds/videos.xml?playlist_id=UULF" + cid.substring(2), null);
+                taken += parseYouTubeFeed(xmlLong, 2 - taken, false, seenVids, entries);
             }
-            if (xml == null || !xml.contains("<entry>")) {
-                xml = httpGet("https://www.youtube.com/feeds/videos.xml?channel_id=" + cid, null);
-            }
-            if (xml == null) continue;
-
-            Matcher em = entryPat.matcher(xml);
-            while (em.find()) {
-                String block = em.group(1);
-                if (block.contains("/shorts/") || block.toLowerCase(Locale.US).contains("#shorts")) continue;
-                Matcher vm = vidPat.matcher(block);
-                Matcher tm = titlePat.matcher(block);
-                Matcher pm = pubPat.matcher(block);
-                Matcher am = authorPat.matcher(block);
-                if (vm.find() && tm.find()) {
-                    String vid = vm.group(1).trim();
-                    String title = unescapeXml(tm.group(1).trim());
-                    String pub = pm.find() ? pm.group(1).trim() : "";
-                    String author = am.find() ? unescapeXml(am.group(1).trim()) : "YouTube";
-                    String thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
-                    FeedCard c = new FeedCard(title, author, thumb,
-                            "https://www.youtube.com/watch?v=" + vid,
-                            "com.google.android.youtube.tv", false);
-                    entries.add(new YtEntry(pub, c));
-                    break; // Solo el ultimo video largo de cada canal
-                }
+            // 2. Respaldo si el canal usa transmisiones/estrenos fuera de UULF (con filtro anti-Short)
+            if (taken < 2) {
+                String xmlAll = httpGet("https://www.youtube.com/feeds/videos.xml?channel_id=" + cid, null);
+                parseYouTubeFeed(xmlAll, 2 - taken, true, seenVids, entries);
             }
         }
         if (entries.isEmpty()) return null;
@@ -297,7 +273,61 @@ public final class ContentFeedLoader {
         for (int i = 0; i < entries.size() && i < 8; i++) {
             cards.add(entries.get(i).card);
         }
-        return new FeedResult("ÚLTIMO VIDEO EN TUS CANALES", cards);
+        return new FeedResult("ÚLTIMOS VIDEOS EN TUS CANALES", cards);
+    }
+
+    private int parseYouTubeFeed(String xml, int needed, boolean verifyNotShort, Set<String> seenVids, List<YtEntry> out) {
+        if (xml == null || needed <= 0) return 0;
+        Pattern entryPat = Pattern.compile("<entry>(.*?)</entry>", Pattern.DOTALL);
+        Pattern vidPat = Pattern.compile("<yt:videoId>(.*?)</yt:videoId>");
+        Pattern titlePat = Pattern.compile("<title>(.*?)</title>");
+        Pattern pubPat = Pattern.compile("<published>(.*?)</published>");
+        Pattern authorPat = Pattern.compile("<author>\\s*<name>(.*?)</name>", Pattern.DOTALL);
+
+        int added = 0;
+        Matcher em = entryPat.matcher(xml);
+        while (em.find() && added < needed) {
+            String block = em.group(1);
+            if (block.contains("/shorts/") || block.toLowerCase(Locale.US).contains("#short")) continue;
+            Matcher vm = vidPat.matcher(block);
+            Matcher tm = titlePat.matcher(block);
+            if (!vm.find() || !tm.find()) continue;
+            String vid = vm.group(1).trim();
+            if (seenVids.contains(vid)) continue;
+            if (verifyNotShort && isYouTubeShort(vid)) continue;
+
+            Matcher pm = pubPat.matcher(block);
+            Matcher am = authorPat.matcher(block);
+            String title = unescapeXml(tm.group(1).trim());
+            String pub = pm.find() ? pm.group(1).trim() : "";
+            String author = am.find() ? unescapeXml(am.group(1).trim()) : "YouTube";
+            String thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+
+            seenVids.add(vid);
+            FeedCard c = new FeedCard(title, author, thumb,
+                    "https://www.youtube.com/watch?v=" + vid,
+                    "com.google.android.youtube.tv", false);
+            out.add(new YtEntry(pub, c));
+            added++;
+        }
+        return added;
+    }
+
+    private boolean isYouTubeShort(String videoId) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("https://www.youtube.com/shorts/" + videoId).openConnection();
+            conn.setRequestMethod("HEAD");
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(3500);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            return conn.getResponseCode() == 200;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private String resolveYouTubeChannelId(String input) {
@@ -438,8 +468,8 @@ public final class ContentFeedLoader {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(5500);
-            conn.setReadTimeout(5500);
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(7000);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
             conn.setRequestProperty("Accept", "application/json,text/html,application/xml,*/*");
             if (extraHeaders != null) {
@@ -479,8 +509,8 @@ public final class ContentFeedLoader {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
+                conn.setConnectTimeout(5500);
+                conn.setReadTimeout(5500);
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0");
                 if (conn.getResponseCode() == 200) {
                     bmp = BitmapFactory.decodeStream(conn.getInputStream());
