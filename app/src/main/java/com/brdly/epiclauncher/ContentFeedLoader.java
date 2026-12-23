@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
@@ -12,11 +13,15 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class ContentFeedLoader {
     public static final class FeedCard {
@@ -53,27 +58,25 @@ public final class ContentFeedLoader {
         void onImage(Bitmap bmp);
     }
 
-    private static final Map<String, Integer> TMDB_PROVIDERS = new HashMap<>();
+    private static final Map<String, String> TMDB_PROVIDERS = new HashMap<>();
     static {
-        TMDB_PROVIDERS.put("com.netflix.ninja", 8);
-        TMDB_PROVIDERS.put("com.disney.disneyplus", 337);
-        TMDB_PROVIDERS.put("com.wbd.stream", 1899);
-        TMDB_PROVIDERS.put("com.amazon.amazonvideo.livingroom", 119);
-        TMDB_PROVIDERS.put("com.apple.atve.androidtv.appletv", 350);
-        TMDB_PROVIDERS.put("com.univision.prendetv", 457);
-        TMDB_PROVIDERS.put("com.tubitv", 73);
+        TMDB_PROVIDERS.put("com.netflix.ninja", "8");
+        TMDB_PROVIDERS.put("com.disney.disneyplus", "337");
+        TMDB_PROVIDERS.put("com.wbd.stream", "1899|384");
+        TMDB_PROVIDERS.put("com.amazon.amazonvideo.livingroom", "119");
+        TMDB_PROVIDERS.put("com.apple.atve.androidtv.appletv", "350|2");
+        TMDB_PROVIDERS.put("com.univision.prendetv", "457|619");
+        TMDB_PROVIDERS.put("com.tubitv", "73");
     }
 
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<String, FeedResult> feedCache = new HashMap<>();
     private final Map<String, Bitmap> imgCache = new HashMap<>();
+    private final Map<String, String> ytIdCache = new HashMap<>();
 
-    public void clearCache() {
-        synchronized (feedCache) {
-            feedCache.clear();
-        }
-    }
+    private String spotifyToken = "";
+    private long spotifyTokenExpiry = 0L;
 
     public void loadForPackage(Context ctx, String pkg, String appLabel, Callback cb) {
         synchronized (feedCache) {
@@ -104,7 +107,13 @@ public final class ContentFeedLoader {
         if ("tv.twitch.android.app".equals(pkg) || "com.fgl27.twitch".equals(pkg)) {
             return fetchTwitch(cfg.optJSONArray("twitch_channels"));
         }
-        Integer provider = TMDB_PROVIDERS.get(pkg);
+        if ("com.google.android.youtube.tv".equals(pkg)) {
+            return fetchYouTube(cfg.optJSONArray("youtube_channels"));
+        }
+        if ("com.spotify.tv.android".equals(pkg)) {
+            return fetchSpotify(cfg);
+        }
+        String provider = TMDB_PROVIDERS.get(pkg);
         if (provider != null) {
             String key = cfg.optString("tmdb_api_key", "").trim();
             String region = cfg.optString("region", "GT").trim();
@@ -115,46 +124,66 @@ public final class ContentFeedLoader {
         return null;
     }
 
-    private FeedResult fetchTmdb(String key, String region, int providerId, String appLabel) {
-        List<FeedCard> cards = new ArrayList<>();
+    private FeedResult fetchTmdb(String key, String region, String providerIds, String appLabel) {
+        List<FeedCard> movies = queryTmdbKind(key, region, providerIds, "movie", 4);
+        List<FeedCard> series = queryTmdbKind(key, region, providerIds, "tv", 4);
+        if (movies.isEmpty() && series.isEmpty() && !"US".equalsIgnoreCase(region)) {
+            movies = queryTmdbKind(key, "US", providerIds, "movie", 4);
+            series = queryTmdbKind(key, "US", providerIds, "tv", 4);
+        }
+        List<FeedCard> merged = new ArrayList<>();
+        int max = Math.max(movies.size(), series.size());
+        for (int i = 0; i < max && merged.size() < 8; i++) {
+            if (i < movies.size()) merged.add(movies.get(i));
+            if (i < series.size() && merged.size() < 8) merged.add(series.get(i));
+        }
+        if (merged.isEmpty()) return null;
+        return new FeedResult("TOP EN GUATEMALA · " + appLabel.toUpperCase(Locale.US), merged);
+    }
+
+    private List<FeedCard> queryTmdbKind(String key, String region, String providerIds, String kind, int limit) {
+        List<FeedCard> out = new ArrayList<>();
         try {
-            String url = "https://api.themoviedb.org/3/discover/movie?api_key=" + key
-                    + "&language=es-MX&watch_region=" + region
-                    + "&with_watch_providers=" + providerId
+            String encodedProv = URLEncoder.encode(providerIds, "UTF-8");
+            String url = "https://api.themoviedb.org/3/discover/" + kind
+                    + "?api_key=" + key
+                    + "&language=es-MX"
+                    + "&watch_region=" + region
+                    + "&with_watch_providers=" + encodedProv
                     + "&sort_by=popularity.desc&page=1";
-            String body = httpGet(url);
-            if (body != null) {
-                JSONArray arr = new JSONObject(body).optJSONArray("results");
-                if (arr != null) {
-                    for (int i = 0; i < arr.length() && cards.size() < 7; i++) {
-                        JSONObject o = arr.getJSONObject(i);
-                        String title = o.optString("title", "");
-                        String backdrop = o.optString("backdrop_path", "");
-                        if (backdrop.isEmpty() || "null".equals(backdrop)) backdrop = o.optString("poster_path", "");
-                        double vote = o.optDouble("vote_average", 0.0);
-                        String img = (!backdrop.isEmpty() && !"null".equals(backdrop))
-                                ? "https://image.tmdb.org/t/p/w500" + backdrop : "";
-                        String sub = vote > 0 ? String.format(Locale.US, "★ %.1f  ·  Popular", vote) : "Popular hoy";
-                        if (!title.isEmpty()) cards.add(new FeedCard(title, sub, img, "", false));
-                    }
-                }
+            String body = httpGet(url, null);
+            if (body == null) return out;
+            JSONArray arr = new JSONObject(body).optJSONArray("results");
+            if (arr == null) return out;
+            boolean isMovie = "movie".equals(kind);
+            for (int i = 0; i < arr.length() && out.size() < limit; i++) {
+                JSONObject o = arr.getJSONObject(i);
+                String title = o.optString(isMovie ? "title" : "name", "");
+                String backdrop = o.optString("backdrop_path", "");
+                if (backdrop.isEmpty() || "null".equals(backdrop)) backdrop = o.optString("poster_path", "");
+                double vote = o.optDouble("vote_average", 0.0);
+                String img = (!backdrop.isEmpty() && !"null".equals(backdrop))
+                        ? "https://image.tmdb.org/t/p/w500" + backdrop : "";
+                String tag = isMovie ? "Película" : "Serie";
+                String sub = vote > 0 ? String.format(Locale.US, "%s · ★ %.1f", tag, vote) : tag;
+                if (!title.isEmpty()) out.add(new FeedCard(title, sub, img, "", false));
             }
         } catch (Exception ignored) {
         }
-        if (cards.isEmpty()) return null;
-        return new FeedResult("TOP DEL MOMENTO EN " + appLabel.toUpperCase(Locale.US), cards);
+        return out;
     }
 
     private FeedResult fetchKick(JSONArray channels) {
         if (channels == null || channels.length() == 0) return null;
         List<FeedCard> cards = new ArrayList<>();
-        for (int i = 0; i < channels.length() && i < 7; i++) {
-            String slug = channels.optString(i, "").trim();
+        for (int i = 0; i < channels.length() && i < 8; i++) {
+            String slug = channels.optString(i, "").trim().toLowerCase(Locale.US);
             if (slug.isEmpty()) continue;
             try {
-                String body = httpGet("https://kick.com/api/v2/channels/" + slug);
+                String body = httpGet("https://kick.com/api/v2/channels/" + slug, null);
+                if (body == null) body = httpGet("https://kick.com/api/v1/channels/" + slug, null);
                 if (body == null) {
-                    cards.add(new FeedCard(slug, "Canal en Kick", "", "https://kick.com/" + slug, false));
+                    cards.add(new FeedCard(slug, "Abrir en Kick", "", "https://kick.com/" + slug, false));
                     continue;
                 }
                 JSONObject o = new JSONObject(body);
@@ -171,25 +200,27 @@ public final class ContentFeedLoader {
                     cards.add(new FeedCard(name, "Offline", pic, "https://kick.com/" + slug, false));
                 }
             } catch (Exception e) {
-                cards.add(new FeedCard(slug, "Canal en Kick", "", "https://kick.com/" + slug, false));
+                cards.add(new FeedCard(slug, "Abrir en Kick", "", "https://kick.com/" + slug, false));
             }
         }
         if (cards.isEmpty()) return null;
+        // Ordenar primero los que estan en vivo
+        Collections.sort(cards, (a, b) -> Boolean.compare(b.live, a.live));
         return new FeedResult("TUS CANALES EN KICK", cards);
     }
 
     private FeedResult fetchTwitch(JSONArray channels) {
         if (channels == null || channels.length() == 0) return null;
         List<FeedCard> cards = new ArrayList<>();
-        for (int i = 0; i < channels.length() && i < 7; i++) {
+        for (int i = 0; i < channels.length() && i < 8; i++) {
             String user = channels.optString(i, "").trim().toLowerCase(Locale.US);
             if (user.isEmpty()) continue;
             boolean isLive = false;
             String avatar = "";
             try {
-                String up = httpGet("https://decapi.me/twitch/uptime/" + user);
+                String up = httpGet("https://decapi.me/twitch/uptime/" + user, null);
                 isLive = up != null && !up.toLowerCase(Locale.US).contains("offline") && !up.toLowerCase(Locale.US).contains("error");
-                String av = httpGet("https://decapi.me/twitch/avatar/" + user);
+                String av = httpGet("https://decapi.me/twitch/avatar/" + user, null);
                 if (av != null && av.startsWith("http")) avatar = av.trim();
             } catch (Exception ignored) {
             }
@@ -197,7 +228,140 @@ public final class ContentFeedLoader {
             cards.add(new FeedCard(user, isLive ? "EN VIVO" : "Offline", img, "twitch://stream/" + user, isLive));
         }
         if (cards.isEmpty()) return null;
+        Collections.sort(cards, (a, b) -> Boolean.compare(b.live, a.live));
         return new FeedResult("TUS CANALES EN TWITCH", cards);
+    }
+
+    private FeedResult fetchYouTube(JSONArray channels) {
+        if (channels == null || channels.length() == 0) return null;
+        List<FeedCard> cards = new ArrayList<>();
+        Pattern entryPat = Pattern.compile("<entry>(.*?)</entry>", Pattern.DOTALL);
+        Pattern vidPat = Pattern.compile("<yt:videoId>(.*?)</yt:videoId>");
+        Pattern titlePat = Pattern.compile("<title>(.*?)</title>");
+        Pattern authorPat = Pattern.compile("<author>\\s*<name>(.*?)</name>", Pattern.DOTALL);
+
+        for (int i = 0; i < channels.length() && cards.size() < 8; i++) {
+            String raw = channels.optString(i, "").trim();
+            if (raw.isEmpty()) continue;
+            String cid = resolveYouTubeChannelId(raw);
+            if (cid == null || cid.isEmpty()) continue;
+            String xml = httpGet("https://www.youtube.com/feeds/videos.xml?channel_id=" + cid, null);
+            if (xml == null) continue;
+
+            Matcher em = entryPat.matcher(xml);
+            int taken = 0;
+            while (em.find() && taken < 2 && cards.size() < 8) {
+                String block = em.group(1);
+                Matcher vm = vidPat.matcher(block);
+                Matcher tm = titlePat.matcher(block);
+                Matcher am = authorPat.matcher(block);
+                if (vm.find() && tm.find()) {
+                    String vid = vm.group(1).trim();
+                    String title = unescapeXml(tm.group(1).trim());
+                    String author = am.find() ? unescapeXml(am.group(1).trim()) : "YouTube";
+                    String thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+                    cards.add(new FeedCard(title, author, thumb, "https://www.youtube.com/watch?v=" + vid, false));
+                    taken++;
+                }
+            }
+        }
+        if (cards.isEmpty()) return null;
+        return new FeedResult("NUEVO EN TUS CANALES", cards);
+    }
+
+    private String resolveYouTubeChannelId(String input) {
+        if (input.startsWith("UC") && input.length() >= 20) return input;
+        synchronized (ytIdCache) {
+            if (ytIdCache.containsKey(input)) return ytIdCache.get(input);
+        }
+        String handle = input.startsWith("@") ? input : ("@" + input);
+        String html = httpGet("https://www.youtube.com/" + handle, null);
+        if (html == null) return null;
+        Matcher m = Pattern.compile("\"(?:externalId|channelId)\":\"(UC[a-zA-Z0-9_-]{20,})\"").matcher(html);
+        if (m.find()) {
+            String id = m.group(1);
+            synchronized (ytIdCache) {
+                ytIdCache.put(input, id);
+            }
+            return id;
+        }
+        return null;
+    }
+
+    private String unescapeXml(String s) {
+        return s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">");
+    }
+
+    private FeedResult fetchSpotify(JSONObject cfg) {
+        String cid = cfg.optString("spotify_client_id", "").trim();
+        String csec = cfg.optString("spotify_client_secret", "").trim();
+        String rtok = cfg.optString("spotify_refresh_token", "").trim();
+        if (cid.isEmpty() || csec.isEmpty() || rtok.isEmpty()) return null;
+
+        String token = getSpotifyAccessToken(cid, csec, rtok);
+        if (token == null || token.isEmpty()) return null;
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", "Bearer " + token);
+        String body = httpGet("https://api.spotify.com/v1/me/top/artists?time_range=short_term&limit=8", headers);
+        if (body == null) return null;
+
+        List<FeedCard> cards = new ArrayList<>();
+        try {
+            JSONArray items = new JSONObject(body).optJSONArray("items");
+            if (items != null) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject a = items.getJSONObject(i);
+                    String name = a.optString("name", "");
+                    String uri = a.optString("uri", "");
+                    String img = "";
+                    JSONArray imgs = a.optJSONArray("images");
+                    if (imgs != null && imgs.length() > 0) img = imgs.getJSONObject(0).optString("url", "");
+                    String sub = "Top artista reciente";
+                    JSONArray genres = a.optJSONArray("genres");
+                    if (genres != null && genres.length() > 0) sub = genres.optString(0, sub);
+                    if (!name.isEmpty()) cards.add(new FeedCard(name, sub, img, uri, false));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (cards.isEmpty()) return null;
+        return new FeedResult("TUS ARTISTAS MÁS ESCUCHADOS", cards);
+    }
+
+    private String getSpotifyAccessToken(String cid, String csec, String rtok) {
+        if (!spotifyToken.isEmpty() && System.currentTimeMillis() < spotifyTokenExpiry) {
+            return spotifyToken;
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("https://accounts.spotify.com/api/token").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            String basic = Base64.encodeToString((cid + ":" + csec).getBytes("UTF-8"), Base64.NO_WRAP);
+            conn.setRequestProperty("Authorization", "Basic " + basic);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            String body = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(rtok, "UTF-8");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.getBytes("UTF-8"));
+            }
+            if (conn.getResponseCode() == 200) {
+                JSONObject o = new JSONObject(readAll(conn.getInputStream()));
+                String tok = o.optString("access_token", "");
+                int exp = o.optInt("expires_in", 3600);
+                if (!tok.isEmpty()) {
+                    spotifyToken = tok;
+                    spotifyTokenExpiry = System.currentTimeMillis() + Math.max(60, exp - 120) * 1000L;
+                    return spotifyToken;
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
     }
 
     private JSONObject readConfig(Context ctx) {
@@ -216,13 +380,19 @@ public final class ContentFeedLoader {
         }
     }
 
-    private String httpGet(String urlStr) {
+    private String httpGet(String urlStr, Map<String, String> extraHeaders) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(4500);
-            conn.setReadTimeout(4500);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36");
+            conn.setRequestProperty("Accept", "application/json,text/html,*/*");
+            if (extraHeaders != null) {
+                for (Map.Entry<String, String> e : extraHeaders.entrySet()) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                }
+            }
             if (conn.getResponseCode() != 200) return null;
             return readAll(conn.getInputStream());
         } catch (Exception ignored) {
@@ -267,7 +437,7 @@ public final class ContentFeedLoader {
             }
             if (bmp != null) {
                 synchronized (imgCache) {
-                    if (imgCache.size() > 36) imgCache.clear();
+                    if (imgCache.size() > 40) imgCache.clear();
                     imgCache.put(urlStr, bmp);
                 }
                 final Bitmap ready = bmp;

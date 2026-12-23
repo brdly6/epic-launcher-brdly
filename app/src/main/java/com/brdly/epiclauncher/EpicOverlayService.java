@@ -24,8 +24,20 @@ public final class EpicOverlayService extends AccessibilityService {
     private InputWheelView wheelView;
     private boolean volAttached = false;
     private boolean wheelAttached = false;
+    private int holdingDir = 0;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideVolTask = this::hideVolumeOverlay;
+
+    private final Runnable volRepeatTask = new Runnable() {
+        @Override
+        public void run() {
+            if (holdingDir == 0 || audioManager == null) return;
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, holdingDir, 0);
+            refreshAndShowVolume();
+            handler.postDelayed(this, 75);
+        }
+    };
 
     private final BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
         @Override
@@ -62,6 +74,7 @@ public final class EpicOverlayService extends AccessibilityService {
     @Override
     public void onDestroy() {
         instance = null;
+        stopHoldingVolume();
         try {
             unregisterReceiver(volumeReceiver);
         } catch (Exception ignored) {
@@ -71,25 +84,43 @@ public final class EpicOverlayService extends AccessibilityService {
         super.onDestroy();
     }
 
+    private void stopHoldingVolume() {
+        holdingDir = 0;
+        handler.removeCallbacks(volRepeatTask);
+    }
+
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         int scan = event.getScanCode();
+        int action = event.getAction();
 
-        if (code == KeyEvent.KEYCODE_VOLUME_UP
-                || code == KeyEvent.KEYCODE_VOLUME_DOWN
-                || code == KeyEvent.KEYCODE_VOLUME_MUTE) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && audioManager != null) {
-                int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE
-                        : (code == KeyEvent.KEYCODE_VOLUME_DOWN ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE);
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            int dir = (code == KeyEvent.KEYCODE_VOLUME_UP) ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0 && audioManager != null) {
+                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
+                    handler.post(this::refreshAndShowVolume);
+                    holdingDir = dir;
+                    handler.removeCallbacks(volRepeatTask);
+                    handler.postDelayed(volRepeatTask, 320);
+                }
+            } else if (action == KeyEvent.ACTION_UP) {
+                stopHoldingVolume();
+            }
+            return true;
+        }
+
+        if (code == KeyEvent.KEYCODE_VOLUME_MUTE) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && audioManager != null) {
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0);
                 handler.post(this::refreshAndShowVolume);
             }
             return true;
         }
 
         if (code == KeyEvent.KEYCODE_TV_INPUT || code == KeyEvent.KEYCODE_TV || scan == 378) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (action == KeyEvent.ACTION_DOWN) {
                 if (wheelAttached && wheelView != null) {
                     handler.post(() -> wheelView.move(1));
                 } else {
@@ -123,8 +154,8 @@ public final class EpicOverlayService extends AccessibilityService {
         if (!volAttached) {
             float d = getResources().getDisplayMetrics().density;
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    Math.round(168 * d),
-                    Math.round(280 * d),
+                    Math.round(176 * d),
+                    Math.round(360 * d),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -132,27 +163,26 @@ public final class EpicOverlayService extends AccessibilityService {
                     PixelFormat.TRANSLUCENT
             );
             lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-            lp.x = Math.round(10 * d);
+            lp.x = 0;
             try {
                 windowManager.addView(volumeView, lp);
                 volAttached = true;
                 volumeView.setAlpha(0f);
-                volumeView.setScaleX(0.92f);
-                volumeView.setScaleY(0.92f);
-                volumeView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(130).start();
+                volumeView.animate().alpha(1f).setDuration(110).start();
             } catch (Exception ignored) {
                 return;
             }
         }
         volumeView.setVolume(pct, muted);
         handler.removeCallbacks(hideVolTask);
-        handler.postDelayed(hideVolTask, 2300);
+        // 4.2s para asegurarnos que la barra azul de Android TV desaparezca primero
+        handler.postDelayed(hideVolTask, 4200);
     }
 
     private void hideVolumeOverlay() {
         handler.removeCallbacks(hideVolTask);
         if (volAttached && volumeView != null && windowManager != null) {
-            volumeView.animate().alpha(0f).setDuration(170).withEndAction(() -> {
+            volumeView.animate().alpha(0f).setDuration(190).withEndAction(() -> {
                 if (volAttached && windowManager != null) {
                     try {
                         windowManager.removeView(volumeView);

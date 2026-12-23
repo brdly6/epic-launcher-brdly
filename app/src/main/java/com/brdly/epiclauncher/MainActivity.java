@@ -6,9 +6,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.ActivityInfo;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
@@ -31,6 +28,7 @@ import java.util.*;
 public final class MainActivity extends Activity {
     private AppRepository repository;
     private ContentFeedLoader feedLoader;
+    private AmbientBackgroundView ambientBg;
     private RolodexAppView rolodex;
     private View accentBar;
     private TextView txtAppTitle;
@@ -63,6 +61,7 @@ public final class MainActivity extends Activity {
         repository = new AppRepository();
         feedLoader = new ContentFeedLoader();
 
+        ambientBg = findViewById(R.id.ambientBg);
         rolodex = findViewById(R.id.rolodexView);
         accentBar = findViewById(R.id.accentBar);
         txtAppTitle = findViewById(R.id.txtAppTitle);
@@ -117,7 +116,6 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Nunca cerrar el launcher con el boton Atras
         if (!rolodex.hasFocus()) {
             rolodex.requestFocus();
         }
@@ -162,6 +160,8 @@ public final class MainActivity extends Activity {
 
     private void updateRightPanel(AppItem item) {
         if (item == null) return;
+        ambientBg.setAccentColor(item.accentColor, true);
+
         GradientDrawable bar = new GradientDrawable();
         bar.setColor(item.accentColor);
         bar.setCornerRadius(10f);
@@ -269,12 +269,12 @@ public final class MainActivity extends Activity {
 
     private void launchSearch() {
         Intent[] tries = new Intent[]{
-                new Intent(Intent.ACTION_ASSIST).setComponent(new ComponentName(
+                new Intent("android.search.action.GLOBAL_SEARCH").setComponent(new ComponentName(
                         "com.google.android.katniss",
                         "com.google.android.apps.tvsearch.app.launch.trampoline.SearchActivityTrampoline"
                 )),
-                new Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.katniss"),
-                new Intent(Intent.ACTION_ASSIST)
+                new Intent("android.search.action.GLOBAL_SEARCH"),
+                new Intent("com.google.assistant.SEARCH_TAB_NAVIGATION_R").setPackage("com.google.android.katniss")
         };
         for (Intent i : tries) {
             try {
@@ -284,21 +284,28 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
-        Toast.makeText(this, "Buscador no disponible", Toast.LENGTH_SHORT).show();
+        onSearchRequested();
     }
 
     private void triggerScreensaver() {
-        // 1. Buscar actividad exportada en dreamx (Modo Ambiente con fotos) o SystemUI
-        if (tryExportedActivity("com.google.android.apps.tv.dreamx", "ambient", "backdrop", "dream", "screen")) return;
-        if (tryExportedActivity("com.android.systemui", "somnambulator", "dream")) return;
-
-        // 2. Respaldo directo al submenu de Salvapantallas (no a Ajustes generales)
         Intent[] tries = new Intent[]{
-                new Intent().setComponent(new ComponentName(
-                        "com.android.tv.settings",
-                        "com.android.tv.settings.device.display.daydream.DaydreamActivity"
+                new Intent("android.search.action.GLOBAL_SEARCH").setComponent(new ComponentName(
+                        "com.google.android.katniss",
+                        "com.google.android.apps.tvsearch.launcher.assistant.redirect.AmbientRedirectActivity"
                 )),
-                new Intent("android.settings.DREAM_SETTINGS")
+                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
+                        "com.google.android.katniss",
+                        "com.google.android.apps.tvsearch.launcher.assistant.redirect.AmbientRedirectActivity"
+                )),
+                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
+                        "com.google.android.apps.tv.dreamx",
+                        "com.google.android.apps.tv.dreamx.photos.searchslideshow.SearchSlideshowActivity"
+                )),
+                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
+                        "com.google.android.apps.tv.dreamx",
+                        "com.google.android.apps.tv.dreamx.settings.SettingsActivity"
+                )),
+                new Intent(Settings.ACTION_DREAM_SETTINGS)
         };
         for (Intent i : tries) {
             try {
@@ -308,29 +315,7 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
-        safeLaunch(new Intent(Settings.ACTION_SETTINGS), null);
-    }
-
-    private boolean tryExportedActivity(String pkg, String... keywords) {
-        try {
-            PackageInfo pi = getPackageManager().getPackageInfo(pkg, PackageManager.GET_ACTIVITIES);
-            if (pi.activities == null) return false;
-            for (ActivityInfo ai : pi.activities) {
-                if (!ai.exported || !ai.enabled) continue;
-                String lower = ai.name.toLowerCase(Locale.US);
-                for (String k : keywords) {
-                    if (lower.contains(k)) {
-                        Intent i = new Intent(Intent.ACTION_MAIN);
-                        i.setComponent(new ComponentName(pkg, ai.name));
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(i);
-                        return true;
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
+        Toast.makeText(this, "No se pudo abrir el salvapantallas", Toast.LENGTH_SHORT).show();
     }
 
     private void updateNetworkPill() {

@@ -1,5 +1,6 @@
 package com.brdly.epiclauncher;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioDeviceInfo;
@@ -12,6 +13,9 @@ import android.widget.Toast;
 import java.util.*;
 
 public final class InputHelper {
+    public static final String ID_HOME = "__EPIC_HOME__";
+    public static final String ID_LIVE_TV = "__LIVE_TV__";
+
     public static final class InputOption {
         public final String targetId;
         public final String label;
@@ -27,7 +31,7 @@ public final class InputHelper {
     }
 
     public static List<InputOption> loadInputs(Context ctx) {
-        List<InputOption> out = new ArrayList<>();
+        List<InputOption> hardware = new ArrayList<>();
         TvInputManager tim = (TvInputManager) ctx.getSystemService(Context.TV_INPUT_SERVICE);
         boolean hasArcAudio = detectArc(ctx);
 
@@ -73,24 +77,29 @@ public final class InputHelper {
                         connected = true;
                     }
 
-                    out.add(new InputOption(targetId, baseLabel, device, connected));
+                    hardware.add(new InputOption(targetId, baseLabel, device, connected));
                 }
             }
         }
 
-        Collections.sort(out, (a, b) -> {
+        Collections.sort(hardware, (a, b) -> {
             int pa = priority(a.label);
             int pb = priority(b.label);
             if (pa != pb) return Integer.compare(pa, pb);
             return a.label.compareToIgnoreCase(b.label);
         });
 
-        if (out.isEmpty()) {
-            out.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW4", "HDMI 1", hasArcAudio ? "ARC" : "", true));
-            out.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5", "HDMI 2", "", false));
-            out.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW6", "HDMI 3", "", false));
-            out.add(new InputOption("com.mediatek.tvinput/.composite.CompositeInputService/HW1", "Compuesto", "", false));
+        if (hardware.isEmpty()) {
+            hardware.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW4", "HDMI 1", hasArcAudio ? "ARC" : "", true));
+            hardware.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5", "HDMI 2", "", false));
+            hardware.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW6", "HDMI 3", "", false));
+            hardware.add(new InputOption("com.mediatek.tvinput/.composite.CompositeInputService/HW1", "Compuesto", "", false));
         }
+
+        List<InputOption> out = new ArrayList<>();
+        out.add(new InputOption(ID_HOME, "TV Home", "Inicio", true));
+        out.add(new InputOption(ID_LIVE_TV, "TV por Cable", "Señal en directo", true));
+        out.addAll(hardware);
         return out;
     }
 
@@ -125,6 +134,19 @@ public final class InputHelper {
     public static void switchTo(Context ctx, InputOption opt) {
         if (opt == null) return;
         try {
+            if (ID_HOME.equals(opt.targetId)) {
+                Intent i = new Intent(ctx, MainActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                ctx.startActivity(i);
+                return;
+            }
+            if (ID_LIVE_TV.equals(opt.targetId)) {
+                Intent tv = new Intent(Intent.ACTION_MAIN);
+                tv.setComponent(new ComponentName("com.mediatek.wwtv.tvcenter", "com.mediatek.wwtv.tvcenter.nav.TurnkeyUiMainActivity"));
+                tv.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(tv);
+                return;
+            }
             Uri uri = TvContract.buildChannelUriForPassthroughInput(opt.targetId);
             Intent intent = new Intent(Intent.ACTION_VIEW, uri);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

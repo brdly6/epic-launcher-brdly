@@ -1,6 +1,22 @@
 {
-  "tmdb_api_key": "",
+  "tmdb_api_key": "1af0e57ab256933bd8b9f3ae9efa6751",
   "region": "GT",
-  "kick_channels": [],
-  "twitch_channels": []
+  "kick_channels": [
+    "adrianozendejas32",
+    "davooxeneize",
+    "westcol",
+    "elded",
+    "soypan"
+  ],
+  "twitch_channels": [
+    "juansguarnizo",
+    "djmariio",
+    "aldo_geo",
+    "thegrefg",
+    "ibai"
+  ],
+  "youtube_channels": [],
+  "spotify_client_id": "",
+  "spotify_client_secret": "",
+  "spotify_refresh_token": ""
 }

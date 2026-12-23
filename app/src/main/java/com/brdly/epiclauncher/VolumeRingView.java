@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.util.AttributeSet;
@@ -13,15 +14,16 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 public final class VolumeRingView extends View {
-    private final Paint panelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint circleBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowPaint1 = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowPaint2 = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF panelRect = new RectF();
+    private final Path maskPath = new Path();
+    private final RectF maskRect = new RectF();
     private final RectF oval = new RectF();
     private final ArgbEvaluator argb = new ArgbEvaluator();
     private final float density;
@@ -39,12 +41,12 @@ public final class VolumeRingView extends View {
         super(ctx, attrs);
         density = ctx.getResources().getDisplayMetrics().density;
 
-        panelPaint.setStyle(Paint.Style.FILL);
-        panelPaint.setColor(0xFA05070B);
+        // 100% opaco negro puro para tapar por completo la barra azul nativa
+        maskPaint.setStyle(Paint.Style.FILL);
+        maskPaint.setColor(0xFF000000);
 
-        borderPaint.setStyle(Paint.Style.STROKE);
-        borderPaint.setStrokeWidth(1.2f * density);
-        borderPaint.setColor(0x2AFFFFFF);
+        circleBgPaint.setStyle(Paint.Style.FILL);
+        circleBgPaint.setColor(0xFF090C12);
 
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeWidth(9f * density);
@@ -52,7 +54,7 @@ public final class VolumeRingView extends View {
 
         glowPaint1.setStyle(Paint.Style.STROKE);
         glowPaint1.setStrokeCap(Paint.Cap.ROUND);
-        glowPaint1.setStrokeWidth(18f * density);
+        glowPaint1.setStrokeWidth(19f * density);
 
         glowPaint2.setStyle(Paint.Style.STROKE);
         glowPaint2.setStrokeCap(Paint.Cap.ROUND);
@@ -81,7 +83,7 @@ public final class VolumeRingView extends View {
         int startCol = displayColor;
         if (anim != null) anim.cancel();
         anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(150);
+        anim.setDuration(110);
         anim.setInterpolator(new DecelerateInterpolator());
         final int finalPct = pct;
         anim.addUpdateListener(a -> {
@@ -104,22 +106,27 @@ public final class VolumeRingView extends View {
     protected void onDraw(Canvas canvas) {
         float w = getWidth();
         float h = getHeight();
-        float cx = w / 2f;
-        float cy = h / 2f;
+        float cx = w * 0.48f;
+        float cy = h * 0.50f;
 
-        panelRect.set(2f * density, 2f * density, w - 2f * density, h - 2f * density);
-        float radius = 28f * density;
-        canvas.drawRoundRect(panelRect, radius, radius, panelPaint);
-        canvas.drawRoundRect(panelRect, radius, radius, borderPaint);
+        // Mascara negra pegada al borde derecho (esquinas izquierdas redondeadas)
+        float rad = 32f * density;
+        maskPath.reset();
+        maskRect.set(0f, 0f, w, h);
+        maskPath.addRoundRect(maskRect, new float[]{rad, rad, 0f, 0f, 0f, 0f, rad, rad}, Path.Direction.CW);
+        canvas.drawPath(maskPath, maskPaint);
 
-        float ringR = Math.min(w, h) * 0.36f;
+        float outerR = 66f * density;
+        canvas.drawCircle(cx, cy, outerR, circleBgPaint);
+
+        float ringR = 54f * density;
         oval.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
         canvas.drawArc(oval, 0f, 360f, false, trackPaint);
 
         float sweep = (muted ? 0f : displayPct) * 3.6f;
         if (sweep > 0.5f) {
-            glowPaint1.setColor(Color.argb(48, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
-            glowPaint2.setColor(Color.argb(100, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
+            glowPaint1.setColor(Color.argb(54, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
+            glowPaint2.setColor(Color.argb(110, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
             arcPaint.setColor(displayColor);
             canvas.drawArc(oval, -90f, sweep, false, glowPaint1);
             canvas.drawArc(oval, -90f, sweep, false, glowPaint2);
