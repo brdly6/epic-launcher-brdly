@@ -258,13 +258,21 @@ public final class ContentFeedLoader {
             if (raw.isEmpty()) continue;
             String cid = resolveYouTubeChannelId(raw);
             if (cid == null || cid.isEmpty()) continue;
-            String xml = httpGet("https://www.youtube.com/feeds/videos.xml?channel_id=" + cid, null);
+
+            // UULF = playlist oficial de YouTube de SOLO videos largos (sin Shorts)
+            String xml = null;
+            if (cid.startsWith("UC") && cid.length() > 4) {
+                xml = httpGet("https://www.youtube.com/feeds/videos.xml?playlist_id=UULF" + cid.substring(2), null);
+            }
+            if (xml == null || !xml.contains("<entry>")) {
+                xml = httpGet("https://www.youtube.com/feeds/videos.xml?channel_id=" + cid, null);
+            }
             if (xml == null) continue;
 
             Matcher em = entryPat.matcher(xml);
-            int taken = 0;
-            while (em.find() && taken < 2) {
+            while (em.find()) {
                 String block = em.group(1);
+                if (block.contains("/shorts/") || block.toLowerCase(Locale.US).contains("#shorts")) continue;
                 Matcher vm = vidPat.matcher(block);
                 Matcher tm = titlePat.matcher(block);
                 Matcher pm = pubPat.matcher(block);
@@ -279,7 +287,7 @@ public final class ContentFeedLoader {
                             "https://www.youtube.com/watch?v=" + vid,
                             "com.google.android.youtube.tv", false);
                     entries.add(new YtEntry(pub, c));
-                    taken++;
+                    break; // Solo el ultimo video largo de cada canal
                 }
             }
         }
@@ -289,7 +297,7 @@ public final class ContentFeedLoader {
         for (int i = 0; i < entries.size() && i < 8; i++) {
             cards.add(entries.get(i).card);
         }
-        return new FeedResult("NUEVO EN TUS CANALES", cards);
+        return new FeedResult("ÚLTIMO VIDEO EN TUS CANALES", cards);
     }
 
     private String resolveYouTubeChannelId(String input) {

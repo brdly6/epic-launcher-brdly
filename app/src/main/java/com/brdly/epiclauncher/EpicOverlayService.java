@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -24,29 +25,32 @@ public final class EpicOverlayService extends AccessibilityService {
     private WindowManager windowManager;
     private VolumeRingView volumeView;
     private InputWheelView wheelView;
-    private boolean volAttached = false;
+    private boolean volWindowReady = false;
+    private boolean volVisible = false;
     private boolean wheelAttached = false;
     private boolean swallowingBack = false;
+
     private int lastVol = -1;
     private boolean lastMute = false;
+    private int holdingDir = 0;
+    private int holdTicks = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideVolTask = this::hideVolumeOverlay;
     private final Runnable resetBackSwallowTask = () -> swallowingBack = false;
 
-    private final Runnable volPollTask = new Runnable() {
+    private final Runnable volRepeatTask = new Runnable() {
         @Override
         public void run() {
-            if (!volAttached || audioManager == null) return;
-            int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-            int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-            boolean muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC);
-            if (cur != lastVol || muted != lastMute) {
-                lastVol = cur;
-                lastMute = muted;
-                showVolumeOverlay(Math.round(cur * 100f / max), muted);
+            if (holdingDir == 0 || audioManager == null) return;
+            holdTicks++;
+            if (holdTicks > 70) {
+                stopHoldingVolume();
+                return;
             }
-            handler.postDelayed(this, 65);
+            int step = (holdTicks >= 6) ? 2 : 1;
+            stepVolume(holdingDir, step);
+            handler.postDelayed(this, 55);
         }
     };
 
@@ -75,6 +79,9 @@ public final class EpicOverlayService extends AccessibilityService {
             lastMute = audioManager.isStreamMute(AudioManager.STREAM_MUSIC);
         }
 
+        // Pre-cargar la ventana de volumen una sola vez para que aparezca en <16ms sobre videos
+        preAttachVolumeWindow();
+
         IntentFilter filter = new IntentFilter();
         filter.addAction("android.media.VOLUME_CHANGED_ACTION");
         filter.addAction("android.media.STREAM_MUTE_CHANGED_ACTION");
@@ -90,6 +97,32 @@ public final class EpicOverlayService extends AccessibilityService {
         }
     }
 
+    private void preAttachVolumeWindow() {
+        if (windowManager == null || volWindowReady) return;
+        volumeView = new VolumeRingView(this);
+        volumeView.setVisibility(View.INVISIBLE);
+        volumeView.setAlpha(0f);
+
+        float d = getResources().getDisplayMetrics().density;
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                Math.round(184 * d),
+                Math.round(390 * d),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+        );
+        lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        lp.x = 0;
+        try {
+            windowManager.addView(volumeView, lp);
+            volWindowReady = true;
+        } catch (Exception ignored) {
+            volWindowReady = false;
+        }
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
     }
@@ -101,7 +134,8 @@ public final class EpicOverlayService extends AccessibilityService {
     @Override
     public void onDestroy() {
         instance = null;
-        handler.removeCallbacks(volPollTask);
+        stopHoldingVolume();
+        handler.removeCallbacks(hideVolTask);
         handler.removeCallbacks(resetBackSwallowTask);
         try {
             unregisterReceiver(volumeReceiver);
@@ -111,9 +145,46 @@ public final class EpicOverlayService extends AccessibilityService {
             getContentResolver().unregisterContentObserver(volumeObserver);
         } catch (Exception ignored) {
         }
-        hideVolumeOverlay();
+        if (volWindowReady && volumeView != null && windowManager != null) {
+            try {
+                windowManager.removeView(volumeView);
+            } catch (Exception ignored) {
+            }
+            volWindowReady = false;
+            volVisible = false;
+        }
         hideWheelOverlay();
         super.onDestroy();
+    }
+
+    private void stopHoldingVolume() {
+        holdingDir = 0;
+        holdTicks = 0;
+        handler.removeCallbacks(volRepeatTask);
+    }
+
+    private void stepVolume(int dir, int delta) {
+        if (audioManager == null) return;
+        int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        int target = Math.max(0, Math.min(max, cur + dir * delta));
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+        } catch (Exception ignored) {
+        }
+        int after = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (after == cur && target != cur) {
+            audioManager.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                    0
+            );
+            after = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        }
+        boolean muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC);
+        lastVol = after;
+        lastMute = muted;
+        showVolumeOverlay(Math.round(after * 100f / max), muted);
     }
 
     @Override
@@ -122,7 +193,7 @@ public final class EpicOverlayService extends AccessibilityService {
         int scan = event.getScanCode();
         int action = event.getAction();
 
-        // Consumir BACK completo (DOWN y UP) al cerrar la ruleta para no sacar de YouTube ni de ninguna app
+        // Consumir BACK completo al cerrar la ruleta para no sacar de YouTube ni de ninguna app
         if (code == KeyEvent.KEYCODE_BACK) {
             if (wheelAttached) {
                 if (action == KeyEvent.ACTION_DOWN) {
@@ -144,15 +215,31 @@ public final class EpicOverlayService extends AccessibilityService {
             }
         }
 
-        // Dejar pasar volumen (return false) para mantener apachado continuo, pero mostrar mascara en 0 ms
-        if (code == KeyEvent.KEYCODE_VOLUME_UP
-                || code == KeyEvent.KEYCODE_VOLUME_DOWN
-                || code == KeyEvent.KEYCODE_VOLUME_MUTE) {
+        // Interceptar Vol+/Vol- para bloquear barra azul y controlar subida/bajada continua
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            int dir = (code == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
             if (action == KeyEvent.ACTION_DOWN) {
-                handler.post(this::refreshAndShowVolume);
-                handler.postDelayed(this::refreshAndShowVolume, 45);
+                if (event.getRepeatCount() == 0) {
+                    holdingDir = dir;
+                    holdTicks = 0;
+                    stepVolume(dir, 1);
+                    handler.removeCallbacks(volRepeatTask);
+                    handler.postDelayed(volRepeatTask, 230);
+                } else if (holdingDir == 0) {
+                    stepVolume(dir, 2);
+                }
+            } else if (action == KeyEvent.ACTION_UP) {
+                stopHoldingVolume();
             }
-            return false;
+            return true;
+        }
+
+        if (code == KeyEvent.KEYCODE_VOLUME_MUTE) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && audioManager != null) {
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0);
+                refreshAndShowVolume();
+            }
+            return true;
         }
 
         if (code == KeyEvent.KEYCODE_TV_INPUT || code == KeyEvent.KEYCODE_TV || scan == 378) {
@@ -198,51 +285,28 @@ public final class EpicOverlayService extends AccessibilityService {
     }
 
     private void showVolumeOverlay(int pct, boolean muted) {
-        if (windowManager == null) return;
-        if (volumeView == null) volumeView = new VolumeRingView(this);
-        if (!volAttached) {
-            float d = getResources().getDisplayMetrics().density;
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    Math.round(176 * d),
-                    Math.round(370 * d),
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-            );
-            lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-            lp.x = 0;
-            try {
-                volumeView.animate().cancel();
-                volumeView.setAlpha(1f);
-                windowManager.addView(volumeView, lp);
-                volAttached = true;
-            } catch (Exception ignored) {
-                return;
-            }
-            handler.removeCallbacks(volPollTask);
-            handler.postDelayed(volPollTask, 65);
-        } else {
-            volumeView.animate().cancel();
-            volumeView.setAlpha(1f);
+        if (!volWindowReady) preAttachVolumeWindow();
+        if (!volWindowReady || volumeView == null) return;
+
+        volumeView.animate().cancel();
+        if (!volVisible) {
+            volumeView.setVisibility(View.VISIBLE);
+            volVisible = true;
         }
+        volumeView.setAlpha(1f);
         volumeView.setVolume(pct, muted);
+
         handler.removeCallbacks(hideVolTask);
         handler.postDelayed(hideVolTask, 4200);
     }
 
     private void hideVolumeOverlay() {
         handler.removeCallbacks(hideVolTask);
-        handler.removeCallbacks(volPollTask);
-        if (volAttached && volumeView != null && windowManager != null) {
+        if (volVisible && volumeView != null) {
             volumeView.animate().alpha(0f).setDuration(180).withEndAction(() -> {
-                if (volAttached && windowManager != null) {
-                    try {
-                        windowManager.removeView(volumeView);
-                    } catch (Exception ignored) {
-                    }
-                    volAttached = false;
+                if (volumeView != null) {
+                    volumeView.setVisibility(View.INVISIBLE);
+                    volVisible = false;
                 }
             }).start();
         }

@@ -1,6 +1,7 @@
 package com.brdly.epiclauncher;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -15,22 +16,53 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.net.URLEncoder;
 import java.util.*;
 
 public final class MainActivity extends Activity {
+    private static final int REQ_VOICE_SEARCH = 401;
+
+    private static final String[] GREET_DAWN = {
+            "¿Todavía despierto, vos?",
+            "¿Qué dice Negro? Buena madrugada",
+            "A puro insomnio vos"
+    };
+    private static final String[] GREET_MORNING = {
+            "¿Cómo te baila vos? Buenos días",
+            "Qué onda Negro, buenos días",
+            "Arriba pues vos, buenos días"
+    };
+    private static final String[] GREET_AFTERNOON = {
+            "Qué onda vos, buenas tardes",
+            "¿Cómo va el día Negro? Buenas tardes",
+            "Qué tal vos, buenas tardes"
+    };
+    private static final String[] GREET_NIGHT = {
+            "¿Qué dice Negro? Buenas noches",
+            "Qué onda vos, buenas noches",
+            "A relajarse vos, buenas noches"
+    };
+
     private AppRepository repository;
     private ContentFeedLoader feedLoader;
     private AmbientBackgroundView ambientBg;
     private RolodexAppView rolodex;
     private View accentBar;
+    private TextView txtGreeting;
     private TextView txtAppTitle;
     private TextView txtAppMeta;
     private TextView txtRecHeader;
@@ -45,6 +77,8 @@ public final class MainActivity extends Activity {
 
     private String currentFeedPkg = "";
     private boolean longPressHandled = false;
+    private final Random rng = new Random();
+    private EditText activeSearchInput;
 
     private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
         @Override
@@ -64,6 +98,7 @@ public final class MainActivity extends Activity {
         ambientBg = findViewById(R.id.ambientBg);
         rolodex = findViewById(R.id.rolodexView);
         accentBar = findViewById(R.id.accentBar);
+        txtGreeting = findViewById(R.id.txtGreeting);
         txtAppTitle = findViewById(R.id.txtAppTitle);
         txtAppMeta = findViewById(R.id.txtAppMeta);
         txtRecHeader = findViewById(R.id.txtRecHeader);
@@ -85,6 +120,7 @@ public final class MainActivity extends Activity {
         setupRolodex();
         reloadApps();
         updateNetworkPill();
+        updateGreeting();
 
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -101,6 +137,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateNetworkPill();
+        updateGreeting();
         AppItem item = rolodex.getSelectedItem();
         if (item != null) updateRightPanel(item);
     }
@@ -119,6 +156,17 @@ public final class MainActivity extends Activity {
         if (!rolodex.hasFocus()) {
             rolodex.requestFocus();
         }
+    }
+
+    private void updateGreeting() {
+        if (txtGreeting == null) return;
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String[] pool;
+        if (hour < 5) pool = GREET_DAWN;
+        else if (hour < 12) pool = GREET_MORNING;
+        else if (hour < 19) pool = GREET_AFTERNOON;
+        else pool = GREET_NIGHT;
+        txtGreeting.setText(pool[rng.nextInt(pool.length)]);
     }
 
     private void setupTopBar() {
@@ -141,7 +189,7 @@ public final class MainActivity extends Activity {
         }
 
         btnProfile.setOnClickListener(v -> safeLaunch(new Intent(Settings.ACTION_SYNC_SETTINGS), Settings.ACTION_SETTINGS));
-        btnSearch.setOnClickListener(v -> launchSearch());
+        btnSearch.setOnClickListener(v -> openOnyxSearchDialog());
         btnStore.setOnClickListener(v -> launchPackage("com.android.vending"));
         btnScreensaver.setOnClickListener(v -> triggerScreensaver());
         btnNetwork.setOnClickListener(v -> safeLaunch(new Intent(Settings.ACTION_WIFI_SETTINGS), Settings.ACTION_SETTINGS));
@@ -276,36 +324,192 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void launchSearch() {
-        Intent[] tries = new Intent[]{
-                new Intent(Intent.ACTION_ASSIST),
-                new Intent(Intent.ACTION_VOICE_COMMAND),
-                new Intent("android.search.action.GLOBAL_SEARCH")
-        };
-        for (Intent i : tries) {
-            try {
-                if (i.resolveActivity(getPackageManager()) != null) {
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(i);
-                    return;
-                }
-            } catch (Exception ignored) {
+    // Buscador propio estilo Onyx (funciona 100% aun con Google TV desactivado)
+    private void openOnyxSearchDialog() {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(22 * d);
+        box.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF0B0E14);
+        bg.setCornerRadius(18f * d);
+        bg.setStroke(Math.round(1.2f * d), 0x33FFFFFF);
+        box.setBackground(bg);
+
+        TextView heading = new TextView(this);
+        heading.setText("BUSCAR EN TU EPIC");
+        heading.setTextColor(0x99FFFFFF);
+        heading.setTextSize(12f);
+        heading.setLetterSpacing(0.14f);
+        box.addView(heading);
+
+        EditText input = new EditText(this);
+        input.setHint("Escribe película, canal, canción o app...");
+        input.setHintTextColor(0x66FFFFFF);
+        input.setTextColor(Color.WHITE);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        input.setPadding(Math.round(14 * d), Math.round(12 * d), Math.round(14 * d), Math.round(12 * d));
+        GradientDrawable inBg = new GradientDrawable();
+        inBg.setColor(0x18FFFFFF);
+        inBg.setCornerRadius(12f * d);
+        input.setBackground(inBg);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = Math.round(12 * d);
+        ilp.bottomMargin = Math.round(16 * d);
+        input.setLayoutParams(ilp);
+        box.addView(input);
+        activeSearchInput = input;
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        box.addView(row);
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_NoActionBar)
+                .setView(box)
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
+
+        row.addView(makeSearchBtn("YouTube", d, () -> {
+            String q = input.getText().toString().trim();
+            if (!q.isEmpty()) {
+                dialog.dismiss();
+                searchInYouTube(q);
+            }
+        }));
+        row.addView(makeSearchBtn("Play Store", d, () -> {
+            String q = input.getText().toString().trim();
+            if (!q.isEmpty()) {
+                dialog.dismiss();
+                searchInPlayStore(q);
+            }
+        }));
+        row.addView(makeSearchBtn("Spotify", d, () -> {
+            String q = input.getText().toString().trim();
+            if (!q.isEmpty()) {
+                dialog.dismiss();
+                searchInSpotify(q);
+            }
+        }));
+        row.addView(makeSearchBtn("Voz", d, () -> startVoiceRecognition()));
+
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            String q = input.getText().toString().trim();
+            if (!q.isEmpty()) {
+                dialog.dismiss();
+                searchInYouTube(q);
+                return true;
+            }
+            return false;
+        });
+
+        dialog.setOnDismissListener(di -> activeSearchInput = null);
+        dialog.show();
+        input.requestFocus();
+    }
+
+    private Button makeSearchBtn(String text, float d, Runnable onClick) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(13f);
+        b.setFocusable(true);
+        b.setBackgroundResource(R.drawable.bg_onyx_btn);
+        b.setPadding(Math.round(14 * d), Math.round(6 * d), Math.round(14 * d), Math.round(6 * d));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Math.round(38 * d));
+        lp.setMarginEnd(Math.round(10 * d));
+        b.setLayoutParams(lp);
+        b.setOnClickListener(v -> onClick.run());
+        return b;
+    }
+
+    private void startVoiceRecognition() {
+        try {
+            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-GT");
+            i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Decí qué querés buscar");
+            startActivityForResult(i, REQ_VOICE_SEARCH);
+        } catch (Exception e) {
+            Toast.makeText(this, "Usa el micrófono del control o escribe arriba", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE_SEARCH && resultCode == RESULT_OK && data != null) {
+            ArrayList<String> res = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (res != null && !res.isEmpty() && activeSearchInput != null) {
+                activeSearchInput.setText(res.get(0));
+                activeSearchInput.setSelection(res.get(0).length());
             }
         }
-        onSearchRequested();
+    }
+
+    private void searchInYouTube(String query) {
+        try {
+            String enc = URLEncoder.encode(query, "UTF-8");
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + enc));
+            i.setPackage("com.google.android.youtube.tv");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            launchPackage("com.google.android.youtube.tv");
+        }
+    }
+
+    private void searchInPlayStore(String query) {
+        try {
+            String enc = URLEncoder.encode(query, "UTF-8");
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + enc));
+            i.setPackage("com.android.vending");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            launchPackage("com.android.vending");
+        }
+    }
+
+    private void searchInSpotify(String query) {
+        try {
+            String enc = URLEncoder.encode(query, "UTF-8");
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + enc));
+            i.setPackage("com.spotify.tv.android");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            launchPackage("com.spotify.tv.android");
+        }
     }
 
     private void triggerScreensaver() {
         Intent[] tries = new Intent[]{
-                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
-                        "com.google.android.apps.tv.dreamx",
-                        "com.google.android.apps.tv.dreamx.settings.SettingsActivity"
-                )),
-                new Intent(Settings.ACTION_DREAM_SETTINGS),
-                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
+                // 1. Dispara el salvapantallas directo (accion de voz nativa de Android TV Settings)
+                new Intent().setComponent(new ComponentName(
                         "com.android.tv.settings",
-                        "com.android.tv.settings.device.display.daydream.DaydreamActivity"
-                ))
+                        "com.android.tv.settings.device.display.daydream.DaydreamVoiceAction"
+                )),
+                // 2. Abre Modo Ambiente directo (accion exportada confirmada en tu Epic)
+                new Intent("com.google.android.tv.settings.ambient"),
+                new Intent().setComponent(new ComponentName(
+                        "com.android.tv.settings",
+                        "com.google.android.tv.settings.AmbientActivity"
+                )),
+                // 3. Ajustes de fotos / Modo Ambiente de dreamx
+                new Intent().setComponent(new ComponentName(
+                        "com.google.android.apps.tv.dreamx",
+                        "com.google.android.apps.tv.dreamx.settingsv2.TwoPanelActivity"
+                )),
+                new Intent(Settings.ACTION_DREAM_SETTINGS)
         };
         for (Intent i : tries) {
             try {
