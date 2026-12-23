@@ -174,6 +174,7 @@ public final class MainActivity extends Activity {
 
         currentFeedPkg = item.packageName;
         recContainer.removeAllViews();
+        recScroll.scrollTo(0, 0);
         txtRecHeader.setVisibility(View.GONE);
         recScroll.setVisibility(View.GONE);
 
@@ -185,6 +186,7 @@ public final class MainActivity extends Activity {
 
     private void renderFeed(AppItem app, ContentFeedLoader.FeedResult res) {
         recContainer.removeAllViews();
+        recScroll.scrollTo(0, 0);
         if (res == null || res.cards == null || res.cards.isEmpty()) {
             txtRecHeader.setVisibility(View.GONE);
             recScroll.setVisibility(View.GONE);
@@ -205,14 +207,14 @@ public final class MainActivity extends Activity {
             card.setPadding(pad, pad, pad, pad);
 
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    Math.round(182 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
+                    Math.round(178 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
             clp.setMarginEnd(Math.round(14 * d));
             card.setLayoutParams(clp);
 
             ImageView img = new ImageView(this);
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             img.setBackgroundColor(0xFF14161D);
-            img.setLayoutParams(new LinearLayout.LayoutParams(Math.round(168 * d), Math.round(96 * d)));
+            img.setLayoutParams(new LinearLayout.LayoutParams(Math.round(164 * d), Math.round(94 * d)));
             feedLoader.loadImage(item.imageUrl, img::setImageBitmap);
 
             TextView t1 = new TextView(this);
@@ -236,8 +238,12 @@ public final class MainActivity extends Activity {
             card.addView(t2);
 
             card.setOnFocusChangeListener((v, focused) -> {
-                v.animate().scaleX(focused ? 1.05f : 1f).scaleY(focused ? 1.05f : 1f).setDuration(140).start();
-                if (focused) rolodex.setFocusedVisual(false);
+                v.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f).setDuration(140).start();
+                if (focused) {
+                    rolodex.setFocusedVisual(false);
+                    int targetX = v.getLeft() - Math.max(0, (recScroll.getWidth() - v.getWidth()) / 2);
+                    recScroll.smoothScrollTo(Math.max(0, targetX), 0);
+                }
             });
             card.setOnKeyListener((v, keyCode, event) -> {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
@@ -255,6 +261,9 @@ public final class MainActivity extends Activity {
                 if (item.actionUri != null && !item.actionUri.isEmpty()) {
                     try {
                         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(item.actionUri));
+                        if (item.targetPkg != null && !item.targetPkg.isEmpty()) {
+                            i.setPackage(item.targetPkg);
+                        }
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(i);
                         return;
@@ -269,18 +278,17 @@ public final class MainActivity extends Activity {
 
     private void launchSearch() {
         Intent[] tries = new Intent[]{
-                new Intent("android.search.action.GLOBAL_SEARCH").setComponent(new ComponentName(
-                        "com.google.android.katniss",
-                        "com.google.android.apps.tvsearch.app.launch.trampoline.SearchActivityTrampoline"
-                )),
-                new Intent("android.search.action.GLOBAL_SEARCH"),
-                new Intent("com.google.assistant.SEARCH_TAB_NAVIGATION_R").setPackage("com.google.android.katniss")
+                new Intent(Intent.ACTION_ASSIST),
+                new Intent(Intent.ACTION_VOICE_COMMAND),
+                new Intent("android.search.action.GLOBAL_SEARCH")
         };
         for (Intent i : tries) {
             try {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-                return;
+                if (i.resolveActivity(getPackageManager()) != null) {
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                    return;
+                }
             } catch (Exception ignored) {
             }
         }
@@ -289,23 +297,15 @@ public final class MainActivity extends Activity {
 
     private void triggerScreensaver() {
         Intent[] tries = new Intent[]{
-                new Intent("android.search.action.GLOBAL_SEARCH").setComponent(new ComponentName(
-                        "com.google.android.katniss",
-                        "com.google.android.apps.tvsearch.launcher.assistant.redirect.AmbientRedirectActivity"
-                )),
-                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
-                        "com.google.android.katniss",
-                        "com.google.android.apps.tvsearch.launcher.assistant.redirect.AmbientRedirectActivity"
-                )),
-                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
-                        "com.google.android.apps.tv.dreamx",
-                        "com.google.android.apps.tv.dreamx.photos.searchslideshow.SearchSlideshowActivity"
-                )),
                 new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
                         "com.google.android.apps.tv.dreamx",
                         "com.google.android.apps.tv.dreamx.settings.SettingsActivity"
                 )),
-                new Intent(Settings.ACTION_DREAM_SETTINGS)
+                new Intent(Settings.ACTION_DREAM_SETTINGS),
+                new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
+                        "com.android.tv.settings",
+                        "com.android.tv.settings.device.display.daydream.DaydreamActivity"
+                ))
         };
         for (Intent i : tries) {
             try {
@@ -315,7 +315,7 @@ public final class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
-        Toast.makeText(this, "No se pudo abrir el salvapantallas", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "No se pudo abrir Salvapantallas", Toast.LENGTH_SHORT).show();
     }
 
     private void updateNetworkPill() {

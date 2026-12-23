@@ -31,7 +31,8 @@ public final class InputHelper {
     }
 
     public static List<InputOption> loadInputs(Context ctx) {
-        List<InputOption> hardware = new ArrayList<>();
+        List<InputOption> hdmis = new ArrayList<>();
+        List<InputOption> others = new ArrayList<>();
         TvInputManager tim = (TvInputManager) ctx.getSystemService(Context.TV_INPUT_SERVICE);
         boolean hasArcAudio = detectArc(ctx);
 
@@ -77,29 +78,31 @@ public final class InputHelper {
                         connected = true;
                     }
 
-                    hardware.add(new InputOption(targetId, baseLabel, device, connected));
+                    InputOption opt = new InputOption(targetId, baseLabel, device, connected);
+                    if (info.getType() == TvInputInfo.TYPE_HDMI || baseLabel.toUpperCase(Locale.US).contains("HDMI")) {
+                        hdmis.add(opt);
+                    } else {
+                        others.add(opt);
+                    }
                 }
             }
         }
 
-        Collections.sort(hardware, (a, b) -> {
-            int pa = priority(a.label);
-            int pb = priority(b.label);
-            if (pa != pb) return Integer.compare(pa, pb);
-            return a.label.compareToIgnoreCase(b.label);
-        });
+        Collections.sort(hdmis, (a, b) -> a.label.compareToIgnoreCase(b.label));
+        Collections.sort(others, (a, b) -> a.label.compareToIgnoreCase(b.label));
 
-        if (hardware.isEmpty()) {
-            hardware.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW4", "HDMI 1", hasArcAudio ? "ARC" : "", true));
-            hardware.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5", "HDMI 2", "", false));
-            hardware.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW6", "HDMI 3", "", false));
-            hardware.add(new InputOption("com.mediatek.tvinput/.composite.CompositeInputService/HW1", "Compuesto", "", false));
+        if (hdmis.isEmpty() && others.isEmpty()) {
+            hdmis.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW4", "HDMI 1", hasArcAudio ? "ARC" : "", true));
+            hdmis.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5", "HDMI 2", "", false));
+            hdmis.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW6", "HDMI 3", "", false));
+            others.add(new InputOption("com.mediatek.tvinput/.composite.CompositeInputService/HW1", "Compuesto", "", false));
         }
 
         List<InputOption> out = new ArrayList<>();
+        out.addAll(hdmis);
         out.add(new InputOption(ID_HOME, "TV Home", "Inicio", true));
+        out.addAll(others);
         out.add(new InputOption(ID_LIVE_TV, "TV por Cable", "Señal en directo", true));
-        out.addAll(hardware);
         return out;
     }
 
@@ -122,13 +125,6 @@ public final class InputHelper {
         } catch (Exception ignored) {
         }
         return false;
-    }
-
-    private static int priority(String label) {
-        String u = label.toUpperCase(Locale.US);
-        if (u.contains("HDMI")) return 0;
-        if (u.contains("AV") || u.contains("COMP")) return 1;
-        return 2;
     }
 
     public static void switchTo(Context ctx, InputOption opt) {

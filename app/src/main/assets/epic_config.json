@@ -15,7 +15,12 @@
     "thegrefg",
     "ibai"
   ],
-  "youtube_channels": [],
+  "youtube_channels": [
+    "@Boicot_podcast",
+    "@RicardoPerezOficial",
+    "@Slobotzky",
+    "@Pinwinsillo"
+  ],
   "spotify_client_id": "",
   "spotify_client_secret": "",
   "spotify_refresh_token": ""

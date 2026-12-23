@@ -184,7 +184,7 @@
                 android:id="@+id/rolodexView"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="0.42"
+                android:layout_weight="0.41"
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:focusable="true"
@@ -195,11 +195,11 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="24dp"
-                android:layout_weight="0.58"
-                android:clipChildren="false"
-                android:clipToPadding="false"
+                android:layout_weight="0.59"
+                android:clipChildren="true"
+                android:clipToPadding="true"
                 android:orientation="vertical"
-                android:paddingEnd="8dp">
+                android:paddingEnd="4dp">
 
                 <View
                     android:id="@+id/accentBar"
@@ -231,7 +231,7 @@
                     android:id="@+id/txtRecHeader"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="26dp"
+                    android:layout_marginTop="22dp"
                     android:fontFamily="sans-serif-medium"
                     android:letterSpacing="0.12"
                     android:textColor="#77FFFFFF"
@@ -242,9 +242,14 @@
                     android:id="@+id/recScroll"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:clipChildren="false"
-                    android:clipToPadding="false"
+                    android:layout_marginTop="8dp"
+                    android:clipChildren="true"
+                    android:clipToPadding="true"
+                    android:fadingEdge="horizontal"
+                    android:fadingEdgeLength="24dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:requiresFadingEdge="horizontal"
                     android:scrollbars="none"
                     android:visibility="gone">
 
@@ -254,7 +259,9 @@
                         android:layout_height="wrap_content"
                         android:clipChildren="false"
                         android:clipToPadding="false"
-                        android:orientation="horizontal" />
+                        android:orientation="horizontal"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="24dp" />
                 </HorizontalScrollView>
             </LinearLayout>
         </LinearLayout>

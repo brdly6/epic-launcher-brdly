@@ -49,33 +49,30 @@ public final class AmbientBackgroundView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        // Base negro profundo (no plano gracias a los dos difuminados)
-        canvas.drawColor(0xFF040508);
+        canvas.drawColor(0xFF000000);
 
         int r = Color.red(currentColor);
         int g = Color.green(currentColor);
         int b = Color.blue(currentColor);
 
-        // Difuminado principal suave hacia la derecha/arriba
-        float rx = w * 0.78f;
-        float ry = h * 0.24f;
-        float rRadius = Math.max(w, h) * 0.68f;
+        float rx = w * 0.80f;
+        float ry = h * 0.22f;
+        float rRadius = Math.max(w, h) * 0.62f;
         glowRightPaint.setShader(new RadialGradient(
                 rx, ry, rRadius,
-                new int[]{Color.argb(54, r, g, b), Color.argb(18, r, g, b), Color.TRANSPARENT},
-                new float[]{0f, 0.48f, 1f},
+                new int[]{Color.argb(30, r, g, b), Color.argb(10, r, g, b), Color.TRANSPARENT},
+                new float[]{0f, 0.45f, 1f},
                 Shader.TileMode.CLAMP
         ));
         canvas.drawRect(0, 0, w, h, glowRightPaint);
 
-        // Contraluz sutil abajo a la izquierda para dar profundidad
-        float lx = w * 0.16f;
-        float ly = h * 0.88f;
-        float lRadius = Math.max(w, h) * 0.55f;
+        float lx = w * 0.14f;
+        float ly = h * 0.90f;
+        float lRadius = Math.max(w, h) * 0.48f;
         glowLeftPaint.setShader(new RadialGradient(
                 lx, ly, lRadius,
-                new int[]{Color.argb(34, r, g, b), Color.argb(14, 30, 48, 86), Color.TRANSPARENT},
-                new float[]{0f, 0.52f, 1f},
+                new int[]{Color.argb(18, r, g, b), Color.argb(6, r, g, b), Color.TRANSPARENT},
+                new float[]{0f, 0.50f, 1f},
                 Shader.TileMode.CLAMP
         ));
         canvas.drawRect(0, 0, w, h, glowLeftPaint);
