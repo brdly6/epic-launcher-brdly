@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Epic Launcher</string>
+    <string name="service_name">Epic Volumen y Entradas</string>
+    <string name="accessibility_desc">Muestra el anillo dinámico de volumen en cualquier app y abre la ruleta radial al presionar Entradas en el control.</string>
+</resources>
