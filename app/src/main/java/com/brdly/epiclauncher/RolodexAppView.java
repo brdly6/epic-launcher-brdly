@@ -42,17 +42,15 @@ public final class RolodexAppView extends FrameLayout {
         setClipToPadding(false);
 
         glowView = new View(ctx);
-        int glowSize = dp(310);
-        LayoutParams glp = new LayoutParams(glowSize, glowSize, Gravity.CENTER);
-        addView(glowView, glp);
+        int glowSize = dp(270);
+        addView(glowView, new LayoutParams(glowSize, glowSize, Gravity.CENTER));
 
-        int cardSize = dp(228);
+        int cardSize = dp(192);
         for (int i = 0; i < SLOT_COUNT; i++) {
             ImageView iv = new ImageView(ctx);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iv.setCameraDistance(14000f * density);
-            LayoutParams lp = new LayoutParams(cardSize, cardSize, Gravity.CENTER);
-            addView(iv, lp);
+            iv.setCameraDistance(15000f * density);
+            addView(iv, new LayoutParams(cardSize, cardSize, Gravity.CENTER));
             slots[i] = iv;
             slotItemIdx[i] = -1;
         }
@@ -74,10 +72,6 @@ public final class RolodexAppView extends FrameLayout {
         notifySelection();
     }
 
-    public int getSelectedIndex() {
-        return selectedIndex;
-    }
-
     public AppItem getSelectedItem() {
         if (items.isEmpty() || selectedIndex < 0 || selectedIndex >= items.size()) return null;
         return items.get(selectedIndex);
@@ -85,7 +79,7 @@ public final class RolodexAppView extends FrameLayout {
 
     public void setFocusedVisual(boolean focused) {
         this.focusedState = focused;
-        glowView.animate().alpha(focused ? 1f : 0.42f).setDuration(180).start();
+        glowView.animate().alpha(focused ? 1f : 0.40f).setDuration(180).start();
         updateTransforms();
     }
 
@@ -115,7 +109,7 @@ public final class RolodexAppView extends FrameLayout {
             return;
         }
         animator = ValueAnimator.ofFloat(animPos, target);
-        animator.setDuration(230);
+        animator.setDuration(235);
         animator.setInterpolator(new DecelerateInterpolator(2.1f));
         animator.addUpdateListener(a -> {
             animPos = (float) a.getAnimatedValue();
@@ -133,21 +127,21 @@ public final class RolodexAppView extends FrameLayout {
     private void updateGlow() {
         if (items.isEmpty()) return;
         int color = items.get(selectedIndex).accentColor;
-        int cCenter = Color.argb(88, Color.red(color), Color.green(color), Color.blue(color));
-        int cMid = Color.argb(28, Color.red(color), Color.green(color), Color.blue(color));
+        int cCenter = Color.argb(82, Color.red(color), Color.green(color), Color.blue(color));
+        int cMid = Color.argb(24, Color.red(color), Color.green(color), Color.blue(color));
         GradientDrawable gd = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{cCenter, cMid, Color.TRANSPARENT}
         );
         gd.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        gd.setGradientRadius(dp(155));
+        gd.setGradientRadius(dp(135));
         glowView.setBackground(gd);
     }
 
     private void updateTransforms() {
         if (items.isEmpty() || repository == null) return;
         int centerIdx = Math.round(animPos);
-        float spacing = dp(148);
+        float spacing = dp(188);
 
         for (int s = 0; s < SLOT_COUNT; s++) {
             int idx = centerIdx + (s - HALF_WINDOW);
@@ -166,11 +160,11 @@ public final class RolodexAppView extends FrameLayout {
             float offset = idx - animPos;
             float abs = Math.abs(offset);
 
-            float focusBoost = (focusedState && abs < 0.5f) ? (1.0f + (0.5f - abs) * 0.12f) : 1.0f;
-            float scale = Math.max(0.42f, (1.0f - abs * 0.27f) * focusBoost);
-            float alpha = Math.max(0f, 1.0f - abs * 0.45f) * (focusedState ? 1.0f : 0.72f);
-            float ty = offset * spacing - offset * abs * (spacing * 0.16f);
-            float rotX = -offset * 30f;
+            float focusBoost = (focusedState && abs < 0.5f) ? (1.0f + (0.5f - abs) * 0.14f) : 1.0f;
+            float scale = Math.max(0.36f, (1.0f - abs * 0.35f) * focusBoost);
+            float alpha = Math.max(0f, 1.0f - abs * 0.48f) * (focusedState ? 1.0f : 0.70f);
+            float ty = offset * spacing - offset * abs * (spacing * 0.11f);
+            float rotX = -offset * 34f;
 
             iv.setScaleX(scale);
             iv.setScaleY(scale);

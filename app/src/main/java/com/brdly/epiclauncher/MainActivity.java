@@ -6,20 +6,22 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Settings;
-import android.view.Gravity;
+import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
-import android.widget.ImageButton;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -28,14 +30,14 @@ import java.util.*;
 
 public final class MainActivity extends Activity {
     private AppRepository repository;
-    private RecommendationsLoader recLoader;
+    private ContentFeedLoader feedLoader;
     private RolodexAppView rolodex;
     private View accentBar;
     private TextView txtAppTitle;
     private TextView txtAppMeta;
     private TextView txtRecHeader;
+    private HorizontalScrollView recScroll;
     private LinearLayout recContainer;
-    private VolumeRingView localVolumeRing;
 
     private View btnProfile, btnSearch, btnStore, btnScreensaver, btnNetwork, btnSettings;
     private View netDot;
@@ -43,15 +45,8 @@ public final class MainActivity extends Activity {
     private TextView netLabel;
     private List<View> topButtons;
 
-    private String currentRecPkg = "";
+    private String currentFeedPkg = "";
     private boolean longPressHandled = false;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable hideLocalVol = () -> {
-        if (localVolumeRing != null) {
-            localVolumeRing.animate().alpha(0f).setDuration(180)
-                    .withEndAction(() -> localVolumeRing.setVisibility(View.GONE)).start();
-        }
-    };
 
     private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
         @Override
@@ -66,15 +61,15 @@ public final class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
 
         repository = new AppRepository();
-        recLoader = new RecommendationsLoader();
+        feedLoader = new ContentFeedLoader();
 
         rolodex = findViewById(R.id.rolodexView);
         accentBar = findViewById(R.id.accentBar);
         txtAppTitle = findViewById(R.id.txtAppTitle);
         txtAppMeta = findViewById(R.id.txtAppMeta);
         txtRecHeader = findViewById(R.id.txtRecHeader);
+        recScroll = findViewById(R.id.recScroll);
         recContainer = findViewById(R.id.recContainer);
-        localVolumeRing = findViewById(R.id.localVolumeRing);
 
         btnProfile = findViewById(R.id.btnProfile);
         btnSearch = findViewById(R.id.btnSearch);
@@ -96,7 +91,11 @@ public final class MainActivity extends Activity {
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
         f.addAction(Intent.ACTION_PACKAGE_REMOVED);
         f.addDataScheme("package");
-        registerReceiver(pkgReceiver, f);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(pkgReceiver, f, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(pkgReceiver, f);
+        }
     }
 
     @Override
@@ -114,6 +113,14 @@ public final class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // Nunca cerrar el launcher con el boton Atras
+        if (!rolodex.hasFocus()) {
+            rolodex.requestFocus();
+        }
     }
 
     private void setupTopBar() {
@@ -136,7 +143,7 @@ public final class MainActivity extends Activity {
         }
 
         btnProfile.setOnClickListener(v -> safeLaunch(new Intent(Settings.ACTION_SYNC_SETTINGS), Settings.ACTION_SETTINGS));
-        btnSearch.setOnClickListener(v -> safeLaunch(new Intent(Intent.ACTION_ASSIST), "android.intent.action.VOICE_ASSIST"));
+        btnSearch.setOnClickListener(v -> launchSearch());
         btnStore.setOnClickListener(v -> launchPackage("com.android.vending"));
         btnScreensaver.setOnClickListener(v -> triggerScreensaver());
         btnNetwork.setOnClickListener(v -> safeLaunch(new Intent(Settings.ACTION_WIFI_SETTINGS), Settings.ACTION_SETTINGS));
@@ -165,90 +172,165 @@ public final class MainActivity extends Activity {
         if (item.pinned) meta = "★ Fijada  ·  " + meta;
         txtAppMeta.setText(meta);
 
-        currentRecPkg = item.packageName;
+        currentFeedPkg = item.packageName;
         recContainer.removeAllViews();
-        txtRecHeader.setText("RECIENTE Y RECOMENDADO");
-        recLoader.loadForPackage(this, item.packageName, (pkg, recs) -> {
-            if (!pkg.equals(currentRecPkg)) return;
-            renderRecommendations(item, recs);
+        txtRecHeader.setVisibility(View.GONE);
+        recScroll.setVisibility(View.GONE);
+
+        feedLoader.loadForPackage(this, item.packageName, item.label, (pkg, res) -> {
+            if (!pkg.equals(currentFeedPkg)) return;
+            renderFeed(item, res);
         });
     }
 
-    private void renderRecommendations(AppItem app, List<RecommendationsLoader.RecItem> recs) {
+    private void renderFeed(AppItem app, ContentFeedLoader.FeedResult res) {
         recContainer.removeAllViews();
-        float d = getResources().getDisplayMetrics().density;
-
-        if (recs == null || recs.isEmpty()) {
-            txtRecHeader.setText("ACCESO RÁPIDO");
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackgroundResource(R.drawable.bg_rec_card);
-            card.setPadding(Math.round(20 * d), Math.round(16 * d), Math.round(20 * d), Math.round(16 * d));
-
-            TextView t1 = new TextView(this);
-            t1.setText("Abrir " + app.label);
-            t1.setTextColor(Color.WHITE);
-            t1.setTextSize(16f);
-
-            TextView t2 = new TextView(this);
-            t2.setText("Sin vista previa pública en Google TV · Pulsa OK para entrar directo");
-            t2.setTextColor(0x88FFFFFF);
-            t2.setTextSize(12.5f);
-            t2.setPadding(0, Math.round(4 * d), 0, 0);
-
-            card.addView(t1);
-            card.addView(t2);
-            recContainer.addView(card);
+        if (res == null || res.cards == null || res.cards.isEmpty()) {
+            txtRecHeader.setVisibility(View.GONE);
+            recScroll.setVisibility(View.GONE);
             return;
         }
+        float d = getResources().getDisplayMetrics().density;
+        txtRecHeader.setText(res.header);
+        txtRecHeader.setVisibility(View.VISIBLE);
+        recScroll.setVisibility(View.VISIBLE);
 
-        txtRecHeader.setText("RECIENTE Y RECOMENDADO");
-        for (RecommendationsLoader.RecItem rec : recs) {
+        for (ContentFeedLoader.FeedCard item : res.cards) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setFocusable(true);
             card.setClickable(true);
             card.setBackgroundResource(R.drawable.bg_rec_card);
-            int pad = Math.round(8 * d);
+            int pad = Math.round(7 * d);
             card.setPadding(pad, pad, pad, pad);
 
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Math.round(176 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    Math.round(182 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
             clp.setMarginEnd(Math.round(14 * d));
             card.setLayoutParams(clp);
 
-            ImageView poster = new ImageView(this);
-            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            poster.setBackgroundColor(0xFF14161D);
-            poster.setLayoutParams(new LinearLayout.LayoutParams(Math.round(160 * d), Math.round(92 * d)));
-            recLoader.loadPoster(this, rec.posterUri, poster::setImageBitmap);
+            ImageView img = new ImageView(this);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            img.setBackgroundColor(0xFF14161D);
+            img.setLayoutParams(new LinearLayout.LayoutParams(Math.round(168 * d), Math.round(96 * d)));
+            feedLoader.loadImage(item.imageUrl, img::setImageBitmap);
 
-            TextView title = new TextView(this);
-            title.setText(rec.title);
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(12.5f);
-            title.setMaxLines(1);
-            title.setPadding(Math.round(4 * d), Math.round(8 * d), Math.round(4 * d), Math.round(2 * d));
+            TextView t1 = new TextView(this);
+            t1.setText(item.title);
+            t1.setTextColor(Color.WHITE);
+            t1.setTextSize(13f);
+            t1.setMaxLines(1);
+            t1.setEllipsize(TextUtils.TruncateAt.END);
+            t1.setPadding(Math.round(4 * d), Math.round(7 * d), Math.round(4 * d), 0);
 
-            card.addView(poster);
-            card.addView(title);
+            TextView t2 = new TextView(this);
+            t2.setText(item.live ? "● " + item.subtitle : item.subtitle);
+            t2.setTextColor(item.live ? 0xFF2EE59D : 0x88FFFFFF);
+            t2.setTextSize(11f);
+            t2.setMaxLines(1);
+            t2.setEllipsize(TextUtils.TruncateAt.END);
+            t2.setPadding(Math.round(4 * d), Math.round(2 * d), Math.round(4 * d), Math.round(2 * d));
+
+            card.addView(img);
+            card.addView(t1);
+            card.addView(t2);
+
             card.setOnFocusChangeListener((v, focused) -> {
                 v.animate().scaleX(focused ? 1.05f : 1f).scaleY(focused ? 1.05f : 1f).setDuration(140).start();
                 if (focused) rolodex.setFocusedVisual(false);
             });
+            card.setOnKeyListener((v, keyCode, event) -> {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && recContainer.indexOfChild(v) == 0) {
+                    rolodex.requestFocus();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    btnProfile.requestFocus();
+                    return true;
+                }
+                return false;
+            });
             card.setOnClickListener(v -> {
-                try {
-                    if (rec.intentUri != null && !rec.intentUri.isEmpty()) {
-                        Intent i = Intent.parseUri(rec.intentUri, Intent.URI_INTENT_SCHEME);
+                if (item.actionUri != null && !item.actionUri.isEmpty()) {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(item.actionUri));
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(i);
                         return;
+                    } catch (Exception ignored) {
                     }
-                } catch (Exception ignored) {
                 }
                 launchPackage(app.packageName);
             });
             recContainer.addView(card);
         }
+    }
+
+    private void launchSearch() {
+        Intent[] tries = new Intent[]{
+                new Intent(Intent.ACTION_ASSIST).setComponent(new ComponentName(
+                        "com.google.android.katniss",
+                        "com.google.android.apps.tvsearch.app.launch.trampoline.SearchActivityTrampoline"
+                )),
+                new Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.katniss"),
+                new Intent(Intent.ACTION_ASSIST)
+        };
+        for (Intent i : tries) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        Toast.makeText(this, "Buscador no disponible", Toast.LENGTH_SHORT).show();
+    }
+
+    private void triggerScreensaver() {
+        // 1. Buscar actividad exportada en dreamx (Modo Ambiente con fotos) o SystemUI
+        if (tryExportedActivity("com.google.android.apps.tv.dreamx", "ambient", "backdrop", "dream", "screen")) return;
+        if (tryExportedActivity("com.android.systemui", "somnambulator", "dream")) return;
+
+        // 2. Respaldo directo al submenu de Salvapantallas (no a Ajustes generales)
+        Intent[] tries = new Intent[]{
+                new Intent().setComponent(new ComponentName(
+                        "com.android.tv.settings",
+                        "com.android.tv.settings.device.display.daydream.DaydreamActivity"
+                )),
+                new Intent("android.settings.DREAM_SETTINGS")
+        };
+        for (Intent i : tries) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        safeLaunch(new Intent(Settings.ACTION_SETTINGS), null);
+    }
+
+    private boolean tryExportedActivity(String pkg, String... keywords) {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(pkg, PackageManager.GET_ACTIVITIES);
+            if (pi.activities == null) return false;
+            for (ActivityInfo ai : pi.activities) {
+                if (!ai.exported || !ai.enabled) continue;
+                String lower = ai.name.toLowerCase(Locale.US);
+                for (String k : keywords) {
+                    if (lower.contains(k)) {
+                        Intent i = new Intent(Intent.ACTION_MAIN);
+                        i.setComponent(new ComponentName(pkg, ai.name));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     private void updateNetworkPill() {
@@ -270,17 +352,6 @@ public final class MainActivity extends Activity {
 
         netIcon.setImageResource(eth ? R.drawable.ic_onyx_eth : R.drawable.ic_onyx_wifi);
         netLabel.setText(connected ? (eth ? "Ethernet" : "Wi-Fi") : "Sin red");
-    }
-
-    private void triggerScreensaver() {
-        try {
-            Intent dream = new Intent(Intent.ACTION_MAIN);
-            dream.setComponent(new ComponentName("com.android.systemui", "com.android.systemui.Somnambulator"));
-            dream.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(dream);
-        } catch (Exception e) {
-            safeLaunch(new Intent(Settings.ACTION_DREAM_SETTINGS), Settings.ACTION_SETTINGS);
-        }
     }
 
     private void launchPackage(String pkg) {
@@ -313,32 +384,22 @@ public final class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
 
-        // Respaldo de ruleta de entradas si Accesibilidad aun no esta activa
-        if (code == KeyEvent.KEYCODE_TV_INPUT || code == KeyEvent.KEYCODE_TV || event.getScanCode() == 378) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                startActivity(new Intent(this, InputWheelActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && !rolodex.hasFocus()) {
+                rolodex.requestFocus();
             }
             return true;
         }
 
-        // Respaldo de volumen dentro del launcher si Accesibilidad aun no esta activa
-        if (!EpicOverlayService.running && (code == KeyEvent.KEYCODE_VOLUME_UP
-                || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE)) {
+        if (code == KeyEvent.KEYCODE_TV_INPUT || code == KeyEvent.KEYCODE_TV || event.getScanCode() == 378) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-                if (am != null) {
-                    int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE
-                            : (code == KeyEvent.KEYCODE_VOLUME_DOWN ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE);
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
-                    int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-                    int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-                    showLocalVolume(Math.round(cur * 100f / max), am.isStreamMute(AudioManager.STREAM_MUSIC));
+                if (!EpicOverlayService.triggerWheelIfRunning()) {
+                    startActivity(new Intent(this, InputWheelActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
                 }
             }
             return true;
         }
 
-        // Navegacion fluida del Tarjetero 3D
         if (rolodex.hasFocus()) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (code == KeyEvent.KEYCODE_DPAD_UP) {
@@ -379,22 +440,7 @@ public final class MainActivity extends Activity {
                     return true;
                 }
             }
-        } else if (event.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_BACK) {
-            rolodex.requestFocus();
-            return true;
         }
-
         return super.dispatchKeyEvent(event);
-    }
-
-    private void showLocalVolume(int pct, boolean muted) {
-        if (localVolumeRing.getVisibility() != View.VISIBLE) {
-            localVolumeRing.setVisibility(View.VISIBLE);
-            localVolumeRing.setAlpha(0f);
-            localVolumeRing.animate().alpha(1f).setDuration(140).start();
-        }
-        localVolumeRing.setVolume(pct, muted);
-        handler.removeCallbacks(hideLocalVol);
-        handler.postDelayed(hideLocalVol, 2100);
     }
 }

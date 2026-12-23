@@ -18,7 +18,6 @@
         android:paddingEnd="42dp"
         android:paddingBottom="24dp">
 
-        <!-- BARRA SUPERIOR: Iconos Onyx a la izquierda + Reloj a la derecha -->
         <RelativeLayout
             android:id="@+id/topBar"
             android:layout_width="match_parent"
@@ -86,7 +85,6 @@
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_onyx_screensaver" />
 
-                <!-- Pildora de red estilo Haier -->
                 <LinearLayout
                     android:id="@+id/btnNetwork"
                     android:layout_width="wrap_content"
@@ -135,7 +133,6 @@
                     android:src="@drawable/ic_onyx_settings" />
             </LinearLayout>
 
-            <!-- Reloj a la derecha -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -168,11 +165,10 @@
             </LinearLayout>
         </RelativeLayout>
 
-        <!-- CUERPO PRINCIPAL: Izquierda Tarjetero 3D + Derecha Info y Recomendados -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="10dp"
             android:layout_weight="1"
             android:clipChildren="false"
             android:clipToPadding="false"
@@ -183,7 +179,7 @@
                 android:id="@+id/rolodexView"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="0.44"
+                android:layout_weight="0.42"
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:focusable="true"
@@ -193,12 +189,12 @@
                 android:id="@+id/rightPanel"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
-                android:layout_weight="0.56"
+                android:layout_marginStart="24dp"
+                android:layout_weight="0.58"
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:orientation="vertical"
-                android:paddingEnd="12dp">
+                android:paddingEnd="8dp">
 
                 <View
                     android:id="@+id/accentBar"
@@ -223,20 +219,19 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:fontFamily="sans-serif"
-                    android:text="Listo para abrir"
-                    android:textColor="#99FFFFFF"
-                    android:textSize="15sp" />
+                    android:textColor="#88FFFFFF"
+                    android:textSize="14sp" />
 
                 <TextView
                     android:id="@+id/txtRecHeader"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="28dp"
+                    android:layout_marginTop="26dp"
                     android:fontFamily="sans-serif-medium"
                     android:letterSpacing="0.12"
-                    android:text="RECIENTE Y RECOMENDADO"
-                    android:textColor="#66FFFFFF"
-                    android:textSize="11sp" />
+                    android:textColor="#77FFFFFF"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
 
                 <HorizontalScrollView
                     android:id="@+id/recScroll"
@@ -245,7 +240,8 @@
                     android:layout_marginTop="12dp"
                     android:clipChildren="false"
                     android:clipToPadding="false"
-                    android:scrollbars="none">
+                    android:scrollbars="none"
+                    android:visibility="gone">
 
                     <LinearLayout
                         android:id="@+id/recContainer"
@@ -255,27 +251,7 @@
                         android:clipToPadding="false"
                         android:orientation="horizontal" />
                 </HorizontalScrollView>
-
-                <TextView
-                    android:id="@+id/txtHint"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="22dp"
-                    android:fontFamily="sans-serif"
-                    android:text="OK Abrir  ·  Mantener OK Fijar arriba  ·  Izquierda Barra superior"
-                    android:textColor="#4DFFFFFF"
-                    android:textSize="12sp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-
-    <!-- Anillo de volumen de respaldo dentro del launcher -->
-    <com.brdly.epiclauncher.VolumeRingView
-        android:id="@+id/localVolumeRing"
-        android:layout_width="156dp"
-        android:layout_height="156dp"
-        android:layout_gravity="end|center_vertical"
-        android:layout_marginEnd="40dp"
-        android:alpha="0"
-        android:visibility="gone" />
 </FrameLayout>

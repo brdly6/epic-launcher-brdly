@@ -1,9 +1,13 @@
 package com.brdly.epiclauncher;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.PixelFormat;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -12,21 +16,39 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 
 public final class EpicOverlayService extends AccessibilityService {
-    public static volatile boolean running = false;
+    public static volatile EpicOverlayService instance;
 
     private AudioManager audioManager;
     private WindowManager windowManager;
     private VolumeRingView volumeView;
-    private boolean attached = false;
+    private InputWheelView wheelView;
+    private boolean volAttached = false;
+    private boolean wheelAttached = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable hideTask = this::hideVolumeOverlay;
+    private final Runnable hideVolTask = this::hideVolumeOverlay;
+
+    private final BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            refreshAndShowVolume();
+        }
+    };
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        running = true;
+        instance = this;
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+
+        IntentFilter filter = new IntentFilter();
+        filter.addAction("android.media.VOLUME_CHANGED_ACTION");
+        filter.addAction("android.media.STREAM_MUTE_CHANGED_ACTION");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(volumeReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(volumeReceiver, filter);
+        }
     }
 
     @Override
@@ -39,8 +61,13 @@ public final class EpicOverlayService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
-        running = false;
+        instance = null;
+        try {
+            unregisterReceiver(volumeReceiver);
+        } catch (Exception ignored) {
+        }
         hideVolumeOverlay();
+        hideWheelOverlay(false);
         super.onDestroy();
     }
 
@@ -49,7 +76,6 @@ public final class EpicOverlayService extends AccessibilityService {
         int code = event.getKeyCode();
         int scan = event.getScanCode();
 
-        // Interceptar volumen globalmente (sobre Netflix, YouTube, Kick, etc.)
         if (code == KeyEvent.KEYCODE_VOLUME_UP
                 || code == KeyEvent.KEYCODE_VOLUME_DOWN
                 || code == KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -57,36 +83,48 @@ public final class EpicOverlayService extends AccessibilityService {
                 int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE
                         : (code == KeyEvent.KEYCODE_VOLUME_DOWN ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE);
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
-                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-                boolean muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC);
-                int pct = Math.round(cur * 100f / max);
-                handler.post(() -> showVolumeOverlay(pct, muted));
+                handler.post(this::refreshAndShowVolume);
             }
             return true;
         }
 
-        // Interceptar boton fisico de Entradas (KEY_TV2 = scanCode 378 / KEYCODE_TV_INPUT)
         if (code == KeyEvent.KEYCODE_TV_INPUT || code == KeyEvent.KEYCODE_TV || scan == 378) {
-            if (InputWheelActivity.isOpen) return false;
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                Intent i = new Intent(this, InputWheelActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                startActivity(i);
+                if (wheelAttached && wheelView != null) {
+                    handler.post(() -> wheelView.move(1));
+                } else {
+                    handler.post(this::showWheelOverlay);
+                }
             }
             return true;
         }
         return super.onKeyEvent(event);
     }
 
+    public static boolean triggerWheelIfRunning() {
+        EpicOverlayService s = instance;
+        if (s == null) return false;
+        s.handler.post(s::showWheelOverlay);
+        return true;
+    }
+
+    private void refreshAndShowVolume() {
+        if (audioManager == null) return;
+        int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        boolean muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC);
+        int pct = Math.round(cur * 100f / max);
+        showVolumeOverlay(pct, muted);
+    }
+
     private void showVolumeOverlay(int pct, boolean muted) {
         if (windowManager == null) return;
         if (volumeView == null) volumeView = new VolumeRingView(this);
-        if (!attached) {
+        if (!volAttached) {
             float d = getResources().getDisplayMetrics().density;
-            int size = Math.round(156 * d);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    size, size,
+                    Math.round(168 * d),
+                    Math.round(280 * d),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -94,35 +132,81 @@ public final class EpicOverlayService extends AccessibilityService {
                     PixelFormat.TRANSLUCENT
             );
             lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-            lp.x = Math.round(38 * d);
+            lp.x = Math.round(10 * d);
             try {
                 windowManager.addView(volumeView, lp);
-                attached = true;
+                volAttached = true;
                 volumeView.setAlpha(0f);
-                volumeView.setScaleX(0.88f);
-                volumeView.setScaleY(0.88f);
-                volumeView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140).start();
+                volumeView.setScaleX(0.92f);
+                volumeView.setScaleY(0.92f);
+                volumeView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(130).start();
             } catch (Exception ignored) {
                 return;
             }
         }
         volumeView.setVolume(pct, muted);
-        handler.removeCallbacks(hideTask);
-        handler.postDelayed(hideTask, 2100);
+        handler.removeCallbacks(hideVolTask);
+        handler.postDelayed(hideVolTask, 2300);
     }
 
     private void hideVolumeOverlay() {
-        handler.removeCallbacks(hideTask);
-        if (attached && volumeView != null && windowManager != null) {
-            volumeView.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(180).withEndAction(() -> {
-                if (attached && windowManager != null) {
+        handler.removeCallbacks(hideVolTask);
+        if (volAttached && volumeView != null && windowManager != null) {
+            volumeView.animate().alpha(0f).setDuration(170).withEndAction(() -> {
+                if (volAttached && windowManager != null) {
                     try {
                         windowManager.removeView(volumeView);
                     } catch (Exception ignored) {
                     }
-                    attached = false;
+                    volAttached = false;
                 }
             }).start();
+        }
+    }
+
+    private void showWheelOverlay() {
+        if (windowManager == null || wheelAttached) return;
+        wheelView = new InputWheelView(this);
+        wheelView.setOptions(InputHelper.loadInputs(this));
+        wheelView.setListener(new InputWheelView.Listener() {
+            @Override
+            public void onSelect(InputHelper.InputOption opt) {
+                hideWheelOverlay(false);
+                InputHelper.switchTo(EpicOverlayService.this, opt);
+            }
+
+            @Override
+            public void onDismiss() {
+                hideWheelOverlay(true);
+            }
+        });
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+        );
+        try {
+            windowManager.addView(wheelView, lp);
+            wheelAttached = true;
+            wheelView.requestFocus();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void hideWheelOverlay(boolean alsoDismissUnderlying) {
+        if (wheelAttached && wheelView != null && windowManager != null) {
+            try {
+                windowManager.removeView(wheelView);
+            } catch (Exception ignored) {
+            }
+            wheelAttached = false;
+            wheelView = null;
+            if (alsoDismissUnderlying) {
+                handler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_BACK), 90);
+            }
         }
     }
 }

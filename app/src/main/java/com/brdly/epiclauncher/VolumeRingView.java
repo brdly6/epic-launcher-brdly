@@ -13,7 +13,7 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 public final class VolumeRingView extends View {
-    private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint panelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowPaint1 = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -21,6 +21,7 @@ public final class VolumeRingView extends View {
     private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF panelRect = new RectF();
     private final RectF oval = new RectF();
     private final ArgbEvaluator argb = new ArgbEvaluator();
     private final float density;
@@ -38,16 +39,16 @@ public final class VolumeRingView extends View {
         super(ctx, attrs);
         density = ctx.getResources().getDisplayMetrics().density;
 
-        bgPaint.setStyle(Paint.Style.FILL);
-        bgPaint.setColor(0xDC080A10);
+        panelPaint.setStyle(Paint.Style.FILL);
+        panelPaint.setColor(0xFA05070B);
 
         borderPaint.setStyle(Paint.Style.STROKE);
         borderPaint.setStrokeWidth(1.2f * density);
-        borderPaint.setColor(0x28FFFFFF);
+        borderPaint.setColor(0x2AFFFFFF);
 
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeWidth(9f * density);
-        trackPaint.setColor(0x20FFFFFF);
+        trackPaint.setColor(0x22FFFFFF);
 
         glowPaint1.setStyle(Paint.Style.STROKE);
         glowPaint1.setStrokeCap(Paint.Cap.ROUND);
@@ -64,11 +65,10 @@ public final class VolumeRingView extends View {
         textPaint.setColor(Color.WHITE);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        textPaint.setTextSize(34f * density);
 
         subPaint.setTextAlign(Paint.Align.CENTER);
         subPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        subPaint.setTextSize(11f * density);
+        subPaint.setTextSize(10.5f * density);
         subPaint.setLetterSpacing(0.14f);
     }
 
@@ -81,7 +81,7 @@ public final class VolumeRingView extends View {
         int startCol = displayColor;
         if (anim != null) anim.cancel();
         anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(170);
+        anim.setDuration(150);
         anim.setInterpolator(new DecelerateInterpolator());
         final int finalPct = pct;
         anim.addUpdateListener(a -> {
@@ -106,19 +106,20 @@ public final class VolumeRingView extends View {
         float h = getHeight();
         float cx = w / 2f;
         float cy = h / 2f;
-        float outerR = Math.min(w, h) / 2f - 4f * density;
 
-        canvas.drawCircle(cx, cy, outerR, bgPaint);
-        canvas.drawCircle(cx, cy, outerR, borderPaint);
+        panelRect.set(2f * density, 2f * density, w - 2f * density, h - 2f * density);
+        float radius = 28f * density;
+        canvas.drawRoundRect(panelRect, radius, radius, panelPaint);
+        canvas.drawRoundRect(panelRect, radius, radius, borderPaint);
 
-        float pad = 18f * density;
-        oval.set(cx - outerR + pad, cy - outerR + pad, cx + outerR - pad, cy + outerR - pad);
+        float ringR = Math.min(w, h) * 0.36f;
+        oval.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
         canvas.drawArc(oval, 0f, 360f, false, trackPaint);
 
         float sweep = (muted ? 0f : displayPct) * 3.6f;
         if (sweep > 0.5f) {
-            glowPaint1.setColor(Color.argb(46, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
-            glowPaint2.setColor(Color.argb(96, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
+            glowPaint1.setColor(Color.argb(48, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
+            glowPaint2.setColor(Color.argb(100, Color.red(displayColor), Color.green(displayColor), Color.blue(displayColor)));
             arcPaint.setColor(displayColor);
             canvas.drawArc(oval, -90f, sweep, false, glowPaint1);
             canvas.drawArc(oval, -90f, sweep, false, glowPaint2);
@@ -126,9 +127,8 @@ public final class VolumeRingView extends View {
         }
 
         String main = muted ? "MUTE" : String.valueOf(Math.round(displayPct));
-        textPaint.setTextSize((muted ? 22f : 34f) * density);
-        float textY = cy + (textPaint.getTextSize() * 0.28f);
-        canvas.drawText(main, cx, textY, textPaint);
+        textPaint.setTextSize((muted ? 21f : 33f) * density);
+        canvas.drawText(main, cx, cy + (textPaint.getTextSize() * 0.28f), textPaint);
 
         subPaint.setColor(displayColor);
         canvas.drawText(muted ? "SILENCIO" : "VOLUMEN", cx, cy + 28f * density, subPaint);

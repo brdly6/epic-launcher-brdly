@@ -1,0 +1,136 @@
+package com.brdly.epiclauncher;
+
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.media.tv.TvContract;
+import android.media.tv.TvInputInfo;
+import android.media.tv.TvInputManager;
+import android.net.Uri;
+import android.widget.Toast;
+import java.util.*;
+
+public final class InputHelper {
+    public static final class InputOption {
+        public final String targetId;
+        public final String label;
+        public final String deviceName;
+        public final boolean connected;
+
+        public InputOption(String targetId, String label, String deviceName, boolean connected) {
+            this.targetId = targetId;
+            this.label = label;
+            this.deviceName = deviceName;
+            this.connected = connected;
+        }
+    }
+
+    public static List<InputOption> loadInputs(Context ctx) {
+        List<InputOption> out = new ArrayList<>();
+        TvInputManager tim = (TvInputManager) ctx.getSystemService(Context.TV_INPUT_SERVICE);
+        boolean hasArcAudio = detectArc(ctx);
+
+        if (tim != null) {
+            List<TvInputInfo> all = tim.getTvInputList();
+            if (all != null) {
+                Map<String, TvInputInfo> cecByParent = new HashMap<>();
+                for (TvInputInfo info : all) {
+                    if (info.getParentId() != null) {
+                        cecByParent.put(info.getParentId(), info);
+                    }
+                }
+
+                int hdmiNum = 1;
+                for (TvInputInfo info : all) {
+                    if (!info.isPassthroughInput()) continue;
+                    if (info.getParentId() != null) continue;
+
+                    String baseLabel = readLabel(ctx, info);
+                    if (baseLabel.isEmpty()) {
+                        if (info.getType() == TvInputInfo.TYPE_HDMI) baseLabel = "HDMI " + (hdmiNum++);
+                        else if (info.getType() == TvInputInfo.TYPE_COMPOSITE) baseLabel = "Compuesto";
+                        else baseLabel = "TV";
+                    }
+
+                    String targetId = info.getId();
+                    String device = "";
+                    int state = tim.getInputState(info.getId());
+                    boolean connected = (state == TvInputManager.INPUT_STATE_CONNECTED);
+
+                    TvInputInfo child = cecByParent.get(info.getId());
+                    if (child != null) {
+                        String childLabel = readLabel(ctx, child);
+                        if (!childLabel.isEmpty() && !childLabel.equalsIgnoreCase(baseLabel)) {
+                            device = childLabel;
+                            targetId = child.getId();
+                            connected = true;
+                        }
+                    }
+
+                    if (device.isEmpty() && hasArcAudio && baseLabel.toUpperCase(Locale.US).contains("HDMI 1")) {
+                        device = "ARC";
+                        connected = true;
+                    }
+
+                    out.add(new InputOption(targetId, baseLabel, device, connected));
+                }
+            }
+        }
+
+        Collections.sort(out, (a, b) -> {
+            int pa = priority(a.label);
+            int pb = priority(b.label);
+            if (pa != pb) return Integer.compare(pa, pb);
+            return a.label.compareToIgnoreCase(b.label);
+        });
+
+        if (out.isEmpty()) {
+            out.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW4", "HDMI 1", hasArcAudio ? "ARC" : "", true));
+            out.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW5", "HDMI 2", "", false));
+            out.add(new InputOption("com.mediatek.tvinput/.hdmi.HDMIInputService/HW6", "HDMI 3", "", false));
+            out.add(new InputOption("com.mediatek.tvinput/.composite.CompositeInputService/HW1", "Compuesto", "", false));
+        }
+        return out;
+    }
+
+    private static String readLabel(Context ctx, TvInputInfo info) {
+        CharSequence custom = info.loadCustomLabel(ctx);
+        if (custom != null && !custom.toString().trim().isEmpty()) return custom.toString().trim();
+        CharSequence def = info.loadLabel(ctx);
+        return def != null ? def.toString().trim() : "";
+    }
+
+    private static boolean detectArc(Context ctx) {
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            AudioDeviceInfo[] devs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            for (AudioDeviceInfo d : devs) {
+                int t = d.getType();
+                if (t == AudioDeviceInfo.TYPE_HDMI_ARC || t == 29) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private static int priority(String label) {
+        String u = label.toUpperCase(Locale.US);
+        if (u.contains("HDMI")) return 0;
+        if (u.contains("AV") || u.contains("COMP")) return 1;
+        return 2;
+    }
+
+    public static void switchTo(Context ctx, InputOption opt) {
+        if (opt == null) return;
+        try {
+            Uri uri = TvContract.buildChannelUriForPassthroughInput(opt.targetId);
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(ctx, "No se pudo cambiar a " + opt.label, Toast.LENGTH_SHORT).show();
+        }
+    }
+}
